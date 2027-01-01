@@ -1,4 +1,8 @@
-import type { ModelUsage, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  EffortLevel,
+  ModelUsage,
+  SDKMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { fmt, truncateLines } from "../ui/format.js";
 import { startSpinner, stopSpinner } from "../ui/spinner.js";
 
@@ -19,7 +23,7 @@ export type ToolResultInfo = {
 };
 
 export type ParsedSdkEvent =
-  | { type: "init"; model: string; sessionId: string }
+  | { type: "init"; model: string; sessionId: string; effort?: EffortLevel | null }
   | { type: "compact" }
   | { type: "stream_message_start"; isSubagent: boolean }
   | { type: "stream_text_delta"; text: string; isSubagent: boolean }
@@ -438,6 +442,7 @@ export function parseSdkMessage(message: SDKMessage): ParsedSdkEvent | null {
           type: "init",
           model: message.model,
           sessionId: message.session_id,
+          effort: message.effort,
         };
       }
       if (message.subtype === "compact_boundary") {

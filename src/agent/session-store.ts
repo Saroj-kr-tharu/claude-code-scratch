@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { CliMode } from "./modes.js";
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import { parseEffortLevel, type CliMode } from "./modes.js";
 import type { ChatEntry } from "../ui/ink/chat-messages.js";
 
 const SESSION_SCHEMA_VERSION = 1;
@@ -17,6 +18,7 @@ export type SavedSession = {
   title: string;
   mode: CliMode;
   model: string;
+  effort?: EffortLevel;
   createdAt: number;
   updatedAt: number;
   messageCount: number;
@@ -60,6 +62,8 @@ function isSavedSession(value: unknown): value is SavedSession {
     typeof v.title === "string" &&
     isValidMode(v.mode) &&
     typeof v.model === "string" &&
+    (v.effort === undefined ||
+      (typeof v.effort === "string" && parseEffortLevel(v.effort) !== null)) &&
     typeof v.createdAt === "number" &&
     typeof v.updatedAt === "number" &&
     typeof v.messageCount === "number" &&
@@ -72,6 +76,7 @@ export function createSessionDraft(params: {
   cwd?: string;
   mode: CliMode;
   model: string;
+  effort?: EffortLevel;
   id?: string;
 }): SavedSession {
   const now = Date.now();
@@ -83,6 +88,7 @@ export function createSessionDraft(params: {
     title: "Untitled chat",
     mode: params.mode,
     model: params.model,
+    effort: params.effort,
     createdAt: now,
     updatedAt: now,
     messageCount: 0,

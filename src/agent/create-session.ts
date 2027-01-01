@@ -1,4 +1,4 @@
-import { query, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { query, type EffortLevel, type Query } from "@anthropic-ai/claude-agent-sdk";
 import { buildModeOptions, type CliMode } from "./modes.js";
 import { InputQueue } from "./input-queue.js";
 import { createUndoHooks, type UndoStore } from "./undo-store.js";
@@ -16,7 +16,8 @@ export function createSession(
   onPrompt?: PermissionPromptHandler,
   resumeSessionId?: string,
   model?: string,
-  undoStore?: UndoStore
+  undoStore?: UndoStore,
+  effort?: EffortLevel
 ): AgentSession {
   const inputQueue = new InputQueue();
   const extraHooks = undoStore ? createUndoHooks(undoStore) : undefined;
@@ -26,6 +27,9 @@ export function createSession(
   }
   if (model) {
     options.model = model;
+  }
+  if (effort) {
+    options.effort = effort;
   }
   const agentQuery = query({
     prompt: inputQueue.generator(),

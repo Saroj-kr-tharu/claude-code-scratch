@@ -1,6 +1,8 @@
 import { createElement as h, useEffect, useState, type ReactElement } from "react";
 import { Box, Text, useInput } from "ink";
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { CliMode } from "../../agent/modes.js";
+import { EFFORT_SYMBOLS } from "../../config/constants.js";
 import {
   ChatSlashMenu,
   getSlashMenuWindowStart,
@@ -19,7 +21,7 @@ export type ChatPromptProps = {
   cols: number;
   draft: string;
   mode: CliMode;
-  effort: string;
+  effort: EffortLevel;
   isRunning: boolean;
   isInterrupting?: boolean;
   turnStartedAt: number | null;
@@ -165,7 +167,7 @@ export function ChatPrompt({
       : h(
           Box,
           { width: cols, justifyContent: "flex-end", paddingRight: 2, flexShrink: 0 },
-          h(Text, { dimColor: true }, `◐ ${effort} · /effort`)
+          h(Text, { dimColor: true }, `${EFFORT_SYMBOLS[effort]} ${effort} · /effort`)
         );
 
   const modeMeta = MODE_META[mode];

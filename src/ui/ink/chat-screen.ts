@@ -8,6 +8,7 @@ import {
   type ReactElement,
 } from "react";
 import { Box, render, useApp, useInput, useWindowSize } from "ink";
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { CliMode } from "../../agent/modes.js";
 import type { ModelOption } from "../../agent/models.js";
 import type { SavedSessionSummary } from "../../agent/session-store.js";
@@ -15,6 +16,7 @@ import type {
   PermissionPromptChoice,
   PermissionPromptRequest,
 } from "./permission.js";
+import { ChatEffortPicker } from "./chat-effort-picker.js";
 import { ChatHeader } from "./chat-header.js";
 import {
   ChatLoginPrompt,
@@ -57,6 +59,12 @@ export type ModelPickerState = {
   currentModel: string;
 };
 
+export type EffortPickerState = {
+  levels: readonly EffortLevel[];
+  currentEffort: EffortLevel;
+  modelLabel?: string;
+};
+
 export type LoginPromptState = {
   initialUsername: string | null;
 };
@@ -65,7 +73,7 @@ export type ChatUiState = {
   entries: ChatEntry[];
   mode: CliMode;
   model: string;
-  effort: string;
+  effort: EffortLevel;
   cwd: string;
   username: string | null;
   isLoggedOut: boolean;
@@ -77,6 +85,7 @@ export type ChatUiState = {
   resumePicker: ResumePickerState | null;
   modePicker: ModePickerState | null;
   modelPicker: ModelPickerState | null;
+  effortPicker: EffortPickerState | null;
   loginPrompt: LoginPromptState | null;
   sessionVersion: number;
 };
@@ -95,10 +104,12 @@ export type ChatUiController = {
     entries: ChatEntry[];
     mode: CliMode;
     model: string;
+    effort?: EffortLevel;
     lastTurnSummary: string | null;
   }) => void;
   setMode: (mode: CliMode) => void;
   setModel: (model: string) => void;
+  setEffort: (effort: EffortLevel) => void;
   setUsername: (username: string | null) => void;
   setLoggedOut: (isLoggedOut: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
@@ -123,6 +134,12 @@ export type ChatUiController = {
     currentModel: string
   ) => Promise<ModelOption | null>;
   resolveModelSelection: (model: ModelOption | null) => void;
+  requestEffortSelection: (
+    levels: readonly EffortLevel[],
+    currentEffort: EffortLevel,
+    modelLabel?: string
+  ) => Promise<EffortLevel | null>;
+  resolveEffortSelection: (effort: EffortLevel | null) => void;
   requestLogin: (
     initialUsername?: string | null
   ) => Promise<LoginCredentialsInput | null>;
@@ -133,7 +150,7 @@ export type ChatUiController = {
 export function createChatController(initial: {
   mode: CliMode;
   model: string;
-  effort: string;
+  effort: EffortLevel;
   cwd?: string;
   username?: string | null;
 }): ChatUiController {
@@ -154,6 +171,7 @@ export function createChatController(initial: {
     resumePicker: null,
     modePicker: null,
     modelPicker: null,
+    effortPicker: null,
     loginPrompt: null,
     sessionVersion: 0,
   };
@@ -163,6 +181,7 @@ export function createChatController(initial: {
   let resumeResolver: ((session: SavedSessionSummary | null) => void) | null = null;
   let modeResolver: ((mode: CliMode | null) => void) | null = null;
   let modelResolver: ((model: ModelOption | null) => void) | null = null;
+  let effortResolver: ((effort: EffortLevel | null) => void) | null = null;
   let loginResolver: ((credentials: LoginCredentialsInput | null) => void) | null = null;
   let cleanupPermissionAbort: (() => void) | null = null;
   let exitHandler: (() => void) | null = null;
@@ -219,6 +238,7 @@ export function createChatController(initial: {
         entries: snapshot.entries,
         mode: snapshot.mode,
         model: snapshot.model,
+        effort: snapshot.effort ?? prev.effort,
         lastTurnSummary: snapshot.lastTurnSummary,
         isRunning: false,
         isInterrupting: false,
@@ -228,6 +248,7 @@ export function createChatController(initial: {
     },
     setMode: (mode) => setState((prev) => ({ ...prev, mode })),
     setModel: (model) => setState((prev) => ({ ...prev, model })),
+    setEffort: (effort) => setState((prev) => ({ ...prev, effort })),
     setUsername: (username) => setState((prev) => ({ ...prev, username })),
     setLoggedOut: (isLoggedOut) => setState((prev) => ({ ...prev, isLoggedOut })),
     setInterrupting: (isInterrupting) =>
@@ -347,6 +368,27 @@ export function createChatController(initial: {
       );
       resolve?.(model);
     },
+    requestEffortSelection: (levels, currentEffort, modelLabel) =>
+      new Promise<EffortLevel | null>((resolve) => {
+        if (effortResolver) {
+          const previous = effortResolver;
+          effortResolver = null;
+          previous(null);
+        }
+        effortResolver = resolve;
+        setState((prev) => ({
+          ...prev,
+          effortPicker: { levels, currentEffort, modelLabel },
+        }));
+      }),
+    resolveEffortSelection: (effort) => {
+      const resolve = effortResolver;
+      effortResolver = null;
+      setState((prev) =>
+        prev.effortPicker === null ? prev : { ...prev, effortPicker: null }
+      );
+      resolve?.(effort);
+    },
     requestLogin: (initialUsername = null) =>
       new Promise<LoginCredentialsInput | null>((resolve) => {
         if (loginResolver) {
@@ -414,6 +456,7 @@ function ChatScreen({
     state.resumePicker === null &&
     state.modePicker === null &&
     state.modelPicker === null &&
+    state.effortPicker === null &&
     state.loginPrompt === null &&
     !slashDismissed &&
     slashMatches.length > 0;
@@ -470,6 +513,7 @@ function ChatScreen({
       current.resumePicker ||
       current.modePicker ||
       current.modelPicker ||
+      current.effortPicker ||
       current.loginPrompt
     ) {
       return;
@@ -652,14 +696,24 @@ function ChatScreen({
                 onSelect: (model) => controller.resolveModelSelection(model),
                 onCancel: () => controller.resolveModelSelection(null),
               })
-            : state.loginPrompt
-              ? h(ChatLoginPrompt, {
-                  initialUsername: state.loginPrompt.initialUsername,
+            : state.effortPicker
+              ? h(ChatEffortPicker, {
+                  levels: state.effortPicker.levels,
+                  currentEffort: state.effortPicker.currentEffort,
+                  modelLabel: state.effortPicker.modelLabel,
                   cols,
-                  onSubmit: (credentials) => controller.resolveLogin(credentials),
-                  onCancel: () => controller.resolveLogin(null),
+                  rows: termRows,
+                  onSelect: (effort) => controller.resolveEffortSelection(effort),
+                  onCancel: () => controller.resolveEffortSelection(null),
                 })
-              : null,
+              : state.loginPrompt
+                ? h(ChatLoginPrompt, {
+                    initialUsername: state.loginPrompt.initialUsername,
+                    cols,
+                    onSubmit: (credentials) => controller.resolveLogin(credentials),
+                    onCancel: () => controller.resolveLogin(null),
+                  })
+                : null,
     h(ChatPrompt, {
       cols,
       draft,
@@ -674,6 +728,7 @@ function ChatScreen({
         state.resumePicker !== null ||
         state.modePicker !== null ||
         state.modelPicker !== null ||
+        state.effortPicker !== null ||
         state.loginPrompt !== null,
       onChange: handleDraftChange,
       onSubmit: handleSubmit,

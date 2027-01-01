@@ -1,4 +1,5 @@
 import type {
+  EffortLevel,
   HookCallbackMatcher,
   HookEvent,
   Options,
@@ -101,6 +102,20 @@ export function buildModeOptions(
 export function parseCliMode(value: string): CliMode | null {
   if (value === "agent" || value === "ask" || value === "plan") {
     return value;
+  }
+  return null;
+}
+
+export function parseEffortLevel(value: string): EffortLevel | null {
+  const normalized = value.trim().toLowerCase();
+  if (
+    normalized === "low" ||
+    normalized === "medium" ||
+    normalized === "high" ||
+    normalized === "xhigh" ||
+    normalized === "max"
+  ) {
+    return normalized;
   }
   return null;
 }

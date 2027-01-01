@@ -1,4 +1,4 @@
-import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import { createSession, type AgentSession } from "../agent/create-session.js";
 import {
   formatPartialToolInput,
@@ -6,6 +6,7 @@ import {
   parseSdkMessage,
 } from "../agent/message-handler.js";
 import {
+  formatModelDisplay,
   formatModelLabel,
   isSameModel,
   mergeAvailableModels,
@@ -37,7 +38,7 @@ import {
   formatUndoResult,
   UndoStore,
 } from "../agent/undo-store.js";
-import { CLI_MODES, SLASH_COMMANDS } from "../config/constants.js";
+import { CLI_MODES, EFFORT_LEVELS, SLASH_COMMANDS } from "../config/constants.js";
 import {
   clearCredentials,
   getKeyringLabel,
@@ -48,6 +49,7 @@ import {
   BASE_OPTIONS,
   cliModeToPermissionMode,
   parseCliMode,
+  parseEffortLevel,
   type CliMode,
 } from "../agent/modes.js";
 import {
@@ -194,6 +196,7 @@ async function handleSlashCommand(
     onClear: () => Promise<void>;
     onMode: (modeArg?: string) => Promise<void>;
     onModel: (modelArg?: string) => Promise<void>;
+    onEffort: (effortArg?: string) => Promise<void>;
     onUndo: (undoArg?: string) => Promise<void>;
     onCost: () => void;
     onInit: (notes?: string) => Promise<void>;
@@ -244,6 +247,12 @@ async function handleSlashCommand(
   if (trimmed === "/model" || trimmed.startsWith("/model ")) {
     const modelArg = trimmed.slice("/model".length).trim() || undefined;
     await actions.onModel(modelArg);
+    return { handled: true };
+  }
+
+  if (trimmed === "/effort" || trimmed.startsWith("/effort ")) {
+    const effortArg = trimmed.slice("/effort".length).trim() || undefined;
+    await actions.onEffort(effortArg);
     return { handled: true };
   }
 
@@ -300,19 +309,22 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     ui.requestPermission(req);
 
   let activeModel: string = BASE_OPTIONS.model;
+  let activeEffort: EffortLevel = BASE_OPTIONS.effort;
   const undoStore = new UndoStore({ cwd });
   let session: AgentSession = createSession(
     initialMode,
     onPrompt,
     undefined,
     activeModel,
-    undoStore
+    undoStore,
+    activeEffort
   );
   let loggedOut = false;
   let currentSession: SavedSession = createSessionDraft({
     cwd,
     mode: initialMode,
     model: activeModel,
+    effort: activeEffort,
   });
   let hasPersisted = false;
   let sessionGeneration = 0;
@@ -340,6 +352,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         ...currentSession,
         mode: session.mode,
         model: state.model,
+        effort: activeEffort,
         lastTurnSummary:
           summaryOverride !== undefined ? summaryOverride : state.lastTurnSummary,
         entries: state.entries,
@@ -354,6 +367,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             updatedAt: saved.updatedAt,
             mode: saved.mode,
             model: saved.model,
+            effort: saved.effort,
             lastTurnSummary: saved.lastTurnSummary,
             entries: saved.entries,
           };
@@ -436,6 +450,11 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
               currentSession.id = event.sessionId;
             }
             ui.setModel(event.model);
+            if (event.effort) {
+              activeEffort = event.effort;
+              currentSession.effort = event.effort;
+              ui.setEffort(event.effort);
+            }
             break;
           case "compact":
             sealActiveText();
@@ -744,6 +763,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       cwd,
       mode: session.mode,
       model: activeModel,
+      effort: activeEffort,
     });
     hasPersisted = false;
 
@@ -752,13 +772,15 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       onPrompt,
       undefined,
       activeModel,
-      undoStore
+      undoStore,
+      activeEffort
     );
 
     ui.restoreSession({
       entries: [],
       mode: session.mode,
       model: activeModel,
+      effort: activeEffort,
       lastTurnSummary: null,
     });
 
@@ -868,6 +890,99 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     }
   };
 
+  const handleEffort = async (effortArg?: string) => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before switching effort.",
+      });
+      return;
+    }
+
+    let availableLevels: readonly EffortLevel[] = EFFORT_LEVELS;
+    try {
+      const sdkModels = await session.query.supportedModels();
+      const currentModelInfo = sdkModels.find(
+        (info) =>
+          isSameModel(info.value, activeModel) ||
+          (info.resolvedModel !== undefined &&
+            isSameModel(info.resolvedModel, activeModel))
+      );
+      if (currentModelInfo?.supportsEffort === false) {
+        ui.appendEntry({
+          kind: "system",
+          text: `${formatModelLabel(activeModel)} does not support reasoning effort levels.`,
+        });
+        return;
+      }
+      if (
+        currentModelInfo?.supportedEffortLevels &&
+        currentModelInfo.supportedEffortLevels.length > 0
+      ) {
+        availableLevels = currentModelInfo.supportedEffortLevels;
+      }
+    } catch {
+      // Fall back to all effort levels if the SDK cannot list model capabilities yet.
+    }
+
+    let target: EffortLevel | null;
+    if (effortArg) {
+      const parsed = parseEffortLevel(effortArg);
+      if (!parsed) {
+        ui.appendEntry({
+          kind: "error",
+          text: `Unknown effort level: "${effortArg}". Try: ${availableLevels.join(", ")}`,
+        });
+        return;
+      }
+      if (!availableLevels.includes(parsed)) {
+        ui.appendEntry({
+          kind: "error",
+          text: `Effort level "${parsed}" is not supported by ${formatModelLabel(activeModel)}. Available: ${availableLevels.join(", ")}`,
+        });
+        return;
+      }
+      target = parsed;
+    } else {
+      target = await ui.requestEffortSelection(
+        availableLevels,
+        activeEffort,
+        formatModelDisplay(activeModel)
+      );
+    }
+
+    if (!target) {
+      return;
+    }
+
+    if (target === activeEffort) {
+      ui.appendEntry({
+        kind: "system",
+        text: `Already using ${activeEffort} effort.`,
+      });
+      return;
+    }
+
+    try {
+      await session.query.applyFlagSettings({ effortLevel: target });
+      activeEffort = target;
+      currentSession.effort = target;
+      ui.setEffort(target);
+      ui.appendEntry({
+        kind: "system",
+        text:
+          target === "max"
+            ? "Effort switched to max (session only)"
+            : `Effort switched to ${target}`,
+      });
+    } catch (error) {
+      ui.appendEntry({
+        kind: "error",
+        text: `Failed to switch effort: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
   const handleCost = () => {
     ui.appendEntry({
       kind: "system",
@@ -947,7 +1062,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         onPrompt,
         currentSession.sdkSessionId ?? undefined,
         activeModel,
-        undoStore
+        undoStore,
+        activeEffort
       );
       processing = processSession(session, nextGen);
 
@@ -1109,6 +1225,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       entries: loaded.entries.slice(),
     };
     activeModel = loaded.model;
+    activeEffort = loaded.effort ?? BASE_OPTIONS.effort;
     hasPersisted = true;
 
     session = createSession(
@@ -1116,13 +1233,15 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       onPrompt,
       loaded.sdkSessionId ?? undefined,
       loaded.model || undefined,
-      undoStore
+      undoStore,
+      activeEffort
     );
 
     ui.restoreSession({
       entries: loaded.entries,
       mode: loaded.mode,
       model: loaded.model,
+      effort: activeEffort,
       lastTurnSummary: loaded.lastTurnSummary,
     });
 
@@ -1246,6 +1365,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     if (ui.getState().modelPicker) {
       ui.resolveModelSelection(null);
     }
+    if (ui.getState().effortPicker) {
+      ui.resolveEffortSelection(null);
+    }
     if (ui.getState().loginPrompt) {
       ui.resolveLogin(null);
     }
@@ -1297,6 +1419,16 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             return;
           }
           await handleModel(modelArg);
+        },
+        onEffort: async (effortArg) => {
+          if (loggedOut) {
+            ui.appendEntry({
+              kind: "error",
+              text: "You are logged out. Run /login first.",
+            });
+            return;
+          }
+          await handleEffort(effortArg);
         },
         onCost: handleCost,
         onUndo: handleUndo,

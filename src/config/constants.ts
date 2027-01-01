@@ -1,6 +1,31 @@
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { CliMode } from "../agent/modes.js";
 
 export const CLI_MODES: CliMode[] = ["agent", "ask", "plan"];
+
+export const EFFORT_LEVELS: readonly EffortLevel[] = [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+] as const;
+
+export const EFFORT_DESCRIPTIONS: Record<EffortLevel, string> = {
+    low: "Fastest responses with minimal thinking",
+    medium: "Balanced reasoning and speed (default)",
+    high: "Deeper reasoning for complex tasks",
+    xhigh: "Extra-deep reasoning for hard problems",
+    max: "Maximum reasoning effort (session only)",
+};
+
+export const EFFORT_SYMBOLS: Record<EffortLevel, string> = {
+    low: "◔",
+    medium: "◐",
+    high: "◕",
+    xhigh: "●",
+    max: "◉",
+};
 
 export const MODE_DESCRIPTIONS: Record<CliMode, string> = {
     agent: "Read, edit, and run commands — full agent loop with tools",
@@ -29,6 +54,7 @@ export const MODE_SYMBOLS: Record<CliMode, string> = {
 export const SLASH_COMMANDS = [
     { command: "/mode [agent|ask|plan]", description: "Switch permission mode mid-session" },
     { command: "/model [name]", description: "Switch Claude model (Fable 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5)" },
+    { command: "/effort [level]", description: "Switch reasoning effort (low, medium, high, xhigh, max)" },
     { command: "/undo [list|--force]", description: "Restore files from the last edit" },
     { command: "/init [notes]", description: "Create or update CODESATHI.MD with project rules" },
     { command: "/clear", description: "Start a fresh conversation (keeps your files)" },
