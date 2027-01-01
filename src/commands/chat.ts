@@ -101,6 +101,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   const session = createSession(initialMode, (req) => ui.requestPermission(req));
 
   let turnStartedAt: number | null = null;
+  let interrupting = false;
   let activeTextEntryId: string | null = null;
   let sawTextStreamInMessage = false;
   let sawAnyTextInTurn = false;
@@ -121,7 +122,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     );
   };
 
-  const finalizePendingTools = (failed: boolean) => {
+  const finalizePendingTools = (failed: boolean, interrupted = false) => {
     for (const entry of ui.getState().entries) {
       if (
         entry.kind === "tool" &&
@@ -129,7 +130,14 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       ) {
         ui.updateEntry(entry.id, (prev) =>
           prev.kind === "tool"
-            ? { ...prev, status: failed ? "error" : "done" }
+            ? {
+                ...prev,
+                status: failed || interrupted ? "error" : "done",
+                result:
+                  interrupted && prev.result === undefined
+                    ? "Interrupted by user"
+                    : prev.result,
+              }
             : prev
         );
       }
@@ -171,7 +179,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             streamingToolsByIndex.clear();
             break;
           case "stream_text_delta":
-            if (event.isSubagent) break;
+            if (event.isSubagent || interrupting) break;
             sawTextStreamInMessage = true;
             sawAnyTextInTurn = true;
             if (!activeTextEntryId) {
@@ -191,7 +199,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             }
             break;
           case "stream_tool_start": {
-            if (event.isSubagent) break;
+            if (event.isSubagent || interrupting) break;
             sealActiveText();
             let entryId = event.id ? toolEntryByUseId.get(event.id) : undefined;
             if (!entryId) {
@@ -216,7 +224,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             break;
           }
           case "stream_tool_input_delta": {
-            if (event.isSubagent) break;
+            if (event.isSubagent || interrupting) break;
             const slot = streamingToolsByIndex.get(event.index);
             if (!slot) break;
             slot.rawJson += event.partialJson;
@@ -242,6 +250,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             sealActiveText();
             break;
           case "assistant": {
+            if (interrupting) break;
             if (event.isSubagent) {
               for (const tool of event.tools) {
                 const formattedInput = formatToolInput(tool.name, tool.input);
@@ -340,17 +349,23 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             break;
           }
           case "result": {
+            const wasInterrupted = interrupting;
+            interrupting = false;
             sealActiveText();
-            finalizePendingTools(!event.ok);
-            if (event.ok && !sawAnyTextInTurn && event.text) {
+            finalizePendingTools(!event.ok, wasInterrupted);
+            if (!wasInterrupted && event.ok && !sawAnyTextInTurn && event.text) {
               ui.appendEntry({ kind: "assistant", text: event.text });
             }
             const elapsedSec =
               turnStartedAt !== null
                 ? Math.max(0, Math.round((Date.now() - turnStartedAt) / 1000))
                 : 0;
-            const summary = `Worked for ${elapsedSec}s · done ${formatDoneTime(new Date())} |  ${event.numTurns} turns  |  $${event.costUsd.toFixed(4)}`;
-            if (!event.ok) {
+            const summary = wasInterrupted
+              ? `Interrupted after ${elapsedSec}s · ${formatDoneTime(new Date())}`
+              : `Worked for ${elapsedSec}s · done ${formatDoneTime(new Date())} |  ${event.numTurns} turns  |  $${event.costUsd.toFixed(4)}`;
+            if (wasInterrupted) {
+              ui.appendEntry({ kind: "system", text: "Interrupted by user." });
+            } else if (!event.ok) {
               ui.appendEntry({ kind: "error", text: `Stopped: ${event.subtype}` });
             }
             turnStartedAt = null;
@@ -361,17 +376,53 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         }
       }
     } catch (error) {
+      const wasInterrupted = interrupting;
+      interrupting = false;
       sealActiveText();
-      finalizePendingTools(true);
+      finalizePendingTools(true, wasInterrupted);
+      resetTurnTracking();
+      turnStartedAt = null;
+      ui.finishTurn();
+      if (wasInterrupted) {
+        ui.appendEntry({ kind: "system", text: "Interrupted by user." });
+      } else {
+        ui.appendEntry({
+          kind: "error",
+          text: `Session error: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+  })();
+
+  const interruptCurrentTurn = async () => {
+    if (turnStartedAt === null || interrupting) return;
+    interrupting = true;
+    ui.setInterrupting(true);
+    sealActiveText();
+
+    if (ui.getState().pendingPermission) {
+      ui.resolvePermission("deny");
+    }
+
+    try {
+      await session.query.interrupt();
+    } catch (error) {
+      if (turnStartedAt === null) {
+        interrupting = false;
+        ui.setInterrupting(false);
+        return;
+      }
+      interrupting = false;
+      finalizePendingTools(true, true);
       resetTurnTracking();
       turnStartedAt = null;
       ui.finishTurn();
       ui.appendEntry({
         kind: "error",
-        text: `Session error: ${error instanceof Error ? error.message : String(error)}`,
+        text: `Failed to interrupt: ${error instanceof Error ? error.message : String(error)}`,
       });
     }
-  })();
+  };
 
   const shutdown = () => {
     session.inputQueue.close();
@@ -393,6 +444,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       }
 
       if (turnStartedAt !== null) return;
+      interrupting = false;
       turnStartedAt = Date.now();
       resetTurnTracking();
       ui.startTurn();
@@ -404,6 +456,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       await session.query.setPermissionMode(cliModeToPermissionMode(nextMode));
       session.mode = nextMode;
       ui.setMode(nextMode);
+    },
+    onInterrupt: () => {
+      void interruptCurrentTurn();
     },
     onExit: shutdown,
   });

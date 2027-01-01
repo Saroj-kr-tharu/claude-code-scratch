@@ -4,30 +4,45 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Todo</title>
+  <script>
+    // Apply the saved theme before first paint to avoid a flash of the wrong colors.
+    (() => {
+      let theme = null;
+      try { theme = localStorage.getItem("saroj-theme"); } catch {}
+      if (theme !== "light" && theme !== "dark") {
+        theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
   <style>
-    :root {
-      --bg: #fce7f3;
-      --surface: #ffffff;
-      --text: #3b0a24;
-      --muted: #9d4b74;
-      --border: #f5c2e0;
-      --accent: #db2777;
+    /* Black & white palette. Light = white background, dark = black background. */
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #ffffff;
+      --surface: #f5f5f5;
+      --hover: #ebebeb;
+      --text: #0a0a0a;
+      --muted: #6b6b6b;
+      --border: #dcdcdc;
+      --accent: #0a0a0a;
       --accent-text: #ffffff;
-      --danger: #be123c;
+      --danger: #dc2626;
       --radius: 12px;
     }
 
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #4a0e2e;
-        --surface: #6b1842;
-        --text: #fdf2f8;
-        --muted: #f9a8d4;
-        --border: #9d2a63;
-        --accent: #f472b6;
-        --accent-text: #3b0a24;
-        --danger: #fda4af;
-      }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0a0a0a;
+      --surface: #161616;
+      --hover: #222222;
+      --text: #f5f5f5;
+      --muted: #9a9a9a;
+      --border: #2e2e2e;
+      --accent: #f5f5f5;
+      --accent-text: #0a0a0a;
+      --danger: #f87171;
+      --radius: 12px;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -40,6 +55,7 @@
       display: flex;
       justify-content: center;
       padding: clamp(1.5rem, 6vh, 4rem) clamp(0.75rem, 4vw, 1.5rem);
+      transition: background 0.2s, color 0.2s;
     }
 
     main {
@@ -49,6 +65,10 @@
     }
 
     header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
       margin-bottom: 1.5rem;
     }
 
@@ -63,6 +83,22 @@
       font-size: 0.9rem;
       margin-top: 0.25rem;
     }
+
+    .icon-btn {
+      flex-shrink: 0;
+      width: 40px;
+      height: 40px;
+      display: grid;
+      place-items: center;
+      font-size: 1.1rem;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      background: var(--surface);
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .icon-btn:hover { background: var(--hover); border-color: var(--text); }
 
     form {
       display: flex;
@@ -84,9 +120,11 @@
       transition: border-color 0.15s, box-shadow 0.15s;
     }
 
+    input[type="text"]::placeholder { color: var(--muted); }
+
     input[type="text"]:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+      border-color: var(--text);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 18%, transparent);
     }
 
     button {
@@ -95,6 +133,11 @@
       border: none;
       background: none;
       color: inherit;
+    }
+
+    button:focus-visible {
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
     }
 
     .add-btn {
@@ -108,8 +151,25 @@
       transition: opacity 0.15s, transform 0.1s;
     }
 
-    .add-btn:hover { opacity: 0.9; }
+    .add-btn:hover { opacity: 0.85; }
     .add-btn:active { transform: scale(0.98); }
+
+    .toolbar {
+      display: flex;
+      justify-content: flex-end;
+      margin-bottom: 0.5rem;
+    }
+
+    .toolbar[hidden] { display: none; }
+
+    .text-btn {
+      font-size: 0.85rem;
+      color: var(--muted);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .text-btn:hover { color: var(--text); }
 
     .card {
       background: var(--surface);
@@ -127,7 +187,10 @@
       padding: 0.9rem 1rem;
       border-bottom: 1px solid var(--border);
       animation: fadeIn 0.2s ease;
+      transition: background 0.15s;
     }
+
+    li:hover { background: var(--hover); }
 
     li:last-child { border-bottom: none; }
 
@@ -140,14 +203,14 @@
       width: 20px;
       height: 20px;
       flex-shrink: 0;
-      border: 2px solid var(--border);
+      border: 2px solid var(--muted);
       border-radius: 50%;
       display: grid;
       place-items: center;
       transition: all 0.15s;
     }
 
-    .check:hover { border-color: var(--accent); }
+    .check:hover { border-color: var(--text); }
 
     li.done .check {
       background: var(--accent);
@@ -167,6 +230,7 @@
       flex: 1;
       word-break: break-word;
       cursor: text;
+      user-select: none;
     }
 
     li.done .label {
@@ -180,7 +244,7 @@
       color: var(--text);
       background: transparent;
       border: none;
-      border-bottom: 1px solid var(--accent);
+      border-bottom: 1px solid var(--text);
       outline: none;
       padding: 0;
     }
@@ -231,6 +295,8 @@
       transition: background 0.15s, color 0.15s;
     }
 
+    .filters button:hover { color: var(--text); }
+
     .filters button[aria-pressed="true"] {
       background: var(--text);
       color: var(--bg);
@@ -244,6 +310,22 @@
 
     .clear:hover { color: var(--text); }
     .clear[hidden] { display: none; }
+
+    .hint {
+      margin-top: 1.25rem;
+      text-align: center;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    kbd {
+      font: inherit;
+      font-size: 0.75rem;
+      padding: 0.05rem 0.35rem;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+    }
 
     /* Touch devices have no hover, so keep delete visible */
     @media (hover: none) {
@@ -261,6 +343,7 @@
       .filters button { flex: 1; padding: 0.45rem 0.5rem; }
       .clear { align-self: center; padding: 0.5rem; }
       footer > span { text-align: center; }
+      .hint { display: none; }
     }
 
     @media (max-width: 360px) {
@@ -276,8 +359,11 @@
 <body>
   <main>
     <header>
-      <h1>Todo</h1>
-      <p class="subtitle" id="summary">No tasks yet</p>
+      <div>
+        <h1>Todo</h1>
+        <p class="subtitle" id="summary" aria-live="polite">No tasks yet</p>
+      </div>
+      <button type="button" class="icon-btn" id="theme-toggle" aria-label="Switch theme"></button>
     </header>
 
     <form id="new-form" autocomplete="off">
@@ -285,13 +371,17 @@
       <button type="submit" class="add-btn">Add</button>
     </form>
 
+    <div class="toolbar" id="toolbar" hidden>
+      <button type="button" class="text-btn" id="toggle-all">Mark all done</button>
+    </div>
+
     <div class="card">
       <ul id="list"></ul>
       <div class="empty" id="empty" hidden>Nothing here.</div>
     </div>
 
     <footer>
-      <span id="count">0 left</span>
+      <span id="count">0 items left</span>
       <div class="filters" role="group" aria-label="Filter tasks">
         <button type="button" data-filter="all" aria-pressed="true">All</button>
         <button type="button" data-filter="active" aria-pressed="false">Active</button>
@@ -299,11 +389,14 @@
       </div>
       <button type="button" class="clear" id="clear" hidden>Clear done</button>
     </footer>
+
+    <p class="hint"><kbd>/</kbd> to add &middot; double-click a task to edit &middot; <kbd>Esc</kbd> to cancel</p>
   </main>
 
   <script>
     (() => {
       const STORAGE_KEY = "saroj-todos";
+      const THEME_KEY = "saroj-theme";
       const $ = (sel) => document.querySelector(sel);
 
       const form = $("#new-form");
@@ -313,6 +406,9 @@
       const count = $("#count");
       const summary = $("#summary");
       const clearBtn = $("#clear");
+      const toolbar = $("#toolbar");
+      const toggleAllBtn = $("#toggle-all");
+      const themeBtn = $("#theme-toggle");
       const filterBtns = document.querySelectorAll("[data-filter]");
 
       let todos = load();
@@ -320,7 +416,8 @@
 
       function load() {
         try {
-          return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+          const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+          return Array.isArray(saved) ? saved : [];
         } catch {
           return [];
         }
@@ -334,6 +431,26 @@
         return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
       }
 
+      // ----- Theme -----
+      function currentTheme() {
+        return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+      }
+
+      function renderTheme() {
+        const next = currentTheme() === "dark" ? "light" : "dark";
+        themeBtn.textContent = next === "dark" ? "☾" : "☀";
+        themeBtn.title = `Switch to ${next} theme`;
+        themeBtn.setAttribute("aria-label", `Switch to ${next} theme`);
+      }
+
+      themeBtn.addEventListener("click", () => {
+        const next = currentTheme() === "dark" ? "light" : "dark";
+        document.documentElement.dataset.theme = next;
+        try { localStorage.setItem(THEME_KEY, next); } catch {}
+        renderTheme();
+      });
+
+      // ----- Rendering -----
       function visible() {
         if (filter === "active") return todos.filter((t) => !t.done);
         if (filter === "done") return todos.filter((t) => t.done);
@@ -358,6 +475,10 @@
           ? "No tasks yet"
           : `${doneCount} of ${todos.length} completed`;
         clearBtn.hidden = doneCount === 0;
+
+        toolbar.hidden = todos.length === 0;
+        const allDone = todos.length > 0 && left === 0;
+        toggleAllBtn.textContent = allDone ? "Mark all active" : "Mark all done";
 
         filterBtns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.filter === filter)));
       }
@@ -401,6 +522,7 @@
         editor.className = "edit";
         editor.value = todo.text;
         editor.maxLength = 200;
+        editor.setAttribute("aria-label", "Edit task");
 
         li.querySelector(".label").replaceWith(editor);
         editor.focus();
@@ -425,6 +547,7 @@
         editor.addEventListener("blur", () => finish(true));
       }
 
+      // ----- Events -----
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         const text = input.value.trim();
@@ -435,11 +558,25 @@
         render();
       });
 
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          input.value = "";
+          input.blur();
+        }
+      });
+
       filterBtns.forEach((btn) => {
         btn.addEventListener("click", () => {
           filter = btn.dataset.filter;
           render();
         });
+      });
+
+      toggleAllBtn.addEventListener("click", () => {
+        const makeDone = todos.some((t) => !t.done);
+        todos.forEach((t) => { t.done = makeDone; });
+        save();
+        render();
       });
 
       clearBtn.addEventListener("click", () => {
@@ -448,6 +585,16 @@
         render();
       });
 
+      // Press "/" anywhere (outside a text field) to jump to the input.
+      document.addEventListener("keydown", (e) => {
+        if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        e.preventDefault();
+        input.focus();
+      });
+
+      renderTheme();
       render();
     })();
   </script>

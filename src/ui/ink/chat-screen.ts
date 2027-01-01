@@ -31,6 +31,7 @@ export type ChatUiState = {
   effort: string;
   cwd: string;
   isRunning: boolean;
+  isInterrupting: boolean;
   turnStartedAt: number | null;
   lastTurnSummary: string | null;
   pendingPermission: PermissionPromptRequest | null;
@@ -44,6 +45,7 @@ export type ChatUiController = {
   updateEntry: (id: string, updater: (prev: ChatEntry) => ChatEntry) => void;
   setMode: (mode: CliMode) => void;
   setModel: (model: string) => void;
+  setInterrupting: (interrupting: boolean) => void;
   startTurn: () => void;
   finishTurn: (summary?: string) => void;
   requestPermission: (
@@ -67,6 +69,7 @@ export function createChatController(initial: {
     effort: initial.effort,
     cwd: initial.cwd ?? process.cwd(),
     isRunning: false,
+    isInterrupting: false,
     turnStartedAt: null,
     lastTurnSummary: null,
     pendingPermission: null,
@@ -74,6 +77,7 @@ export function createChatController(initial: {
 
   const listeners = new Set<(next: ChatUiState) => void>();
   let permissionResolver: ((choice: PermissionPromptChoice) => void) | null = null;
+  let cleanupPermissionAbort: (() => void) | null = null;
   let exitHandler: (() => void) | null = null;
 
   const emit = () => {
@@ -116,28 +120,58 @@ export function createChatController(initial: {
     },
     setMode: (mode) => setState((prev) => ({ ...prev, mode })),
     setModel: (model) => setState((prev) => ({ ...prev, model })),
+    setInterrupting: (isInterrupting) =>
+      setState((prev) =>
+        prev.isInterrupting === isInterrupting ? prev : { ...prev, isInterrupting }
+      ),
     startTurn: () =>
       setState((prev) => ({
         ...prev,
         isRunning: true,
+        isInterrupting: false,
         turnStartedAt: Date.now(),
       })),
     finishTurn: (summary) =>
       setState((prev) => ({
         ...prev,
         isRunning: false,
+        isInterrupting: false,
         turnStartedAt: null,
         lastTurnSummary: summary ?? prev.lastTurnSummary,
       })),
     requestPermission: (request) =>
       new Promise<PermissionPromptChoice>((resolve) => {
+        if (request.signal.aborted) {
+          resolve("deny");
+          return;
+        }
+        cleanupPermissionAbort?.();
         permissionResolver = resolve;
+        const onAbort = () => {
+          cleanupPermissionAbort = null;
+          const pendingResolve = permissionResolver;
+          permissionResolver = null;
+          setState((prev) =>
+            prev.pendingPermission === request
+              ? { ...prev, pendingPermission: null }
+              : prev
+          );
+          pendingResolve?.("deny");
+        };
+        request.signal.addEventListener("abort", onAbort, { once: true });
+        cleanupPermissionAbort = () => {
+          request.signal.removeEventListener("abort", onAbort);
+        };
         setState((prev) => ({ ...prev, pendingPermission: request }));
       }),
     resolvePermission: (choice) => {
+      cleanupPermissionAbort?.();
+      cleanupPermissionAbort = null;
       const resolve = permissionResolver;
       permissionResolver = null;
-      setState((prev) => ({ ...prev, pendingPermission: null }));
+      setState((prev) =>
+        prev.pendingPermission === null ? prev : { ...prev, pendingPermission: null }
+      );
       resolve?.(choice);
     },
     exit: () => {
@@ -156,6 +190,7 @@ type ChatScreenProps = {
   controller: ChatUiController;
   onSubmit: (line: string) => void;
   onCycleMode: () => void;
+  onInterrupt: () => void;
   onExit: () => void;
 };
 
@@ -163,6 +198,7 @@ function ChatScreen({
   controller,
   onSubmit,
   onCycleMode,
+  onInterrupt,
   onExit,
 }: ChatScreenProps): ReactElement {
   const { columns, rows } = useWindowSize();
@@ -206,9 +242,27 @@ function ChatScreen({
   }, []);
 
   useInput((input, key) => {
-    if (key.ctrl && input === "c") {
-      if (state.pendingPermission) {
+    const current = controller.getState();
+    const isCtrlC = key.ctrl && input.toLowerCase() === "c";
+
+    if (key.escape) {
+      if (current.pendingPermission) {
         controller.resolvePermission("deny");
+        return;
+      }
+      if (current.isRunning) {
+        onInterrupt();
+      }
+      return;
+    }
+
+    if (isCtrlC) {
+      if (current.pendingPermission) {
+        controller.resolvePermission("deny");
+        return;
+      }
+      if (current.isRunning) {
+        onInterrupt();
         return;
       }
       onExit();
@@ -216,14 +270,14 @@ function ChatScreen({
       return;
     }
 
-    if (!state.pendingPermission && key.upArrow) {
+    if (!current.pendingPermission && key.upArrow) {
       setScrollFromBottom((prev) =>
         Math.min(maxScrollRef.current, prev + WHEEL_SCROLL_LINES)
       );
       return;
     }
 
-    if (!state.pendingPermission && key.downArrow) {
+    if (!current.pendingPermission && key.downArrow) {
       setScrollFromBottom((prev) => Math.max(0, prev - WHEEL_SCROLL_LINES));
       return;
     }
@@ -278,6 +332,7 @@ function ChatScreen({
       mode: state.mode,
       effort: state.effort,
       isRunning: state.isRunning,
+      isInterrupting: state.isInterrupting,
       turnStartedAt: state.turnStartedAt,
       lastTurnSummary: state.lastTurnSummary,
       disabled: state.pendingPermission !== null,
@@ -292,6 +347,7 @@ export async function runChatInk(params: {
   controller: ChatUiController;
   onSubmit: (line: string) => void;
   onCycleMode: () => void;
+  onInterrupt: () => void;
   onExit: () => void;
 }): Promise<void> {
   try {

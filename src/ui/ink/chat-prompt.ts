@@ -15,6 +15,7 @@ export type ChatPromptProps = {
   mode: CliMode;
   effort: string;
   isRunning: boolean;
+  isInterrupting?: boolean;
   turnStartedAt: number | null;
   lastTurnSummary: string | null;
   disabled?: boolean;
@@ -30,6 +31,7 @@ export function ChatPrompt({
   mode,
   effort,
   isRunning,
+  isInterrupting = false,
   turnStartedAt,
   lastTurnSummary,
   disabled = false,
@@ -103,7 +105,9 @@ export function ChatPrompt({
         h(
           Text,
           { dimColor: true, wrap: "truncate-end" },
-          `${SPINNER_FRAMES[frame] ?? "✻"} Working... ${elapsedSec}s`
+          isInterrupting
+            ? `${SPINNER_FRAMES[frame] ?? "✻"} Interrupting… ${elapsedSec}s`
+            : `${SPINNER_FRAMES[frame] ?? "✻"} Working... ${elapsedSec}s · Esc or Ctrl+C to interrupt`
         )
       )
     : lastTurnSummary
