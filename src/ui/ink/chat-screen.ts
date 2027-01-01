@@ -16,6 +16,10 @@ import type {
   PermissionPromptRequest,
 } from "./permission.js";
 import { ChatHeader } from "./chat-header.js";
+import {
+  ChatLoginPrompt,
+  type LoginCredentialsInput,
+} from "./chat-login-prompt.js";
 import { ChatMessages, type ChatEntry } from "./chat-messages.js";
 import { ChatModePicker } from "./chat-mode-picker.js";
 import { ChatModelPicker } from "./chat-model-picker.js";
@@ -53,12 +57,18 @@ export type ModelPickerState = {
   currentModel: string;
 };
 
+export type LoginPromptState = {
+  initialUsername: string | null;
+};
+
 export type ChatUiState = {
   entries: ChatEntry[];
   mode: CliMode;
   model: string;
   effort: string;
   cwd: string;
+  username: string | null;
+  isLoggedOut: boolean;
   isRunning: boolean;
   isInterrupting: boolean;
   turnStartedAt: number | null;
@@ -67,6 +77,7 @@ export type ChatUiState = {
   resumePicker: ResumePickerState | null;
   modePicker: ModePickerState | null;
   modelPicker: ModelPickerState | null;
+  loginPrompt: LoginPromptState | null;
   sessionVersion: number;
 };
 
@@ -88,6 +99,8 @@ export type ChatUiController = {
   }) => void;
   setMode: (mode: CliMode) => void;
   setModel: (model: string) => void;
+  setUsername: (username: string | null) => void;
+  setLoggedOut: (isLoggedOut: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
   startTurn: () => void;
   finishTurn: (summary?: string) => void;
@@ -110,6 +123,10 @@ export type ChatUiController = {
     currentModel: string
   ) => Promise<ModelOption | null>;
   resolveModelSelection: (model: ModelOption | null) => void;
+  requestLogin: (
+    initialUsername?: string | null
+  ) => Promise<LoginCredentialsInput | null>;
+  resolveLogin: (credentials: LoginCredentialsInput | null) => void;
   exit: () => void;
 };
 
@@ -118,6 +135,7 @@ export function createChatController(initial: {
   model: string;
   effort: string;
   cwd?: string;
+  username?: string | null;
 }): ChatUiController {
   let nextId = 1;
   let state: ChatUiState = {
@@ -126,6 +144,8 @@ export function createChatController(initial: {
     model: initial.model,
     effort: initial.effort,
     cwd: initial.cwd ?? process.cwd(),
+    username: initial.username ?? null,
+    isLoggedOut: false,
     isRunning: false,
     isInterrupting: false,
     turnStartedAt: null,
@@ -134,6 +154,7 @@ export function createChatController(initial: {
     resumePicker: null,
     modePicker: null,
     modelPicker: null,
+    loginPrompt: null,
     sessionVersion: 0,
   };
 
@@ -142,6 +163,7 @@ export function createChatController(initial: {
   let resumeResolver: ((session: SavedSessionSummary | null) => void) | null = null;
   let modeResolver: ((mode: CliMode | null) => void) | null = null;
   let modelResolver: ((model: ModelOption | null) => void) | null = null;
+  let loginResolver: ((credentials: LoginCredentialsInput | null) => void) | null = null;
   let cleanupPermissionAbort: (() => void) | null = null;
   let exitHandler: (() => void) | null = null;
 
@@ -206,6 +228,8 @@ export function createChatController(initial: {
     },
     setMode: (mode) => setState((prev) => ({ ...prev, mode })),
     setModel: (model) => setState((prev) => ({ ...prev, model })),
+    setUsername: (username) => setState((prev) => ({ ...prev, username })),
+    setLoggedOut: (isLoggedOut) => setState((prev) => ({ ...prev, isLoggedOut })),
     setInterrupting: (isInterrupting) =>
       setState((prev) =>
         prev.isInterrupting === isInterrupting ? prev : { ...prev, isInterrupting }
@@ -323,6 +347,27 @@ export function createChatController(initial: {
       );
       resolve?.(model);
     },
+    requestLogin: (initialUsername = null) =>
+      new Promise<LoginCredentialsInput | null>((resolve) => {
+        if (loginResolver) {
+          const previous = loginResolver;
+          loginResolver = null;
+          previous(null);
+        }
+        loginResolver = resolve;
+        setState((prev) => ({
+          ...prev,
+          loginPrompt: { initialUsername },
+        }));
+      }),
+    resolveLogin: (credentials) => {
+      const resolve = loginResolver;
+      loginResolver = null;
+      setState((prev) =>
+        prev.loginPrompt === null ? prev : { ...prev, loginPrompt: null }
+      );
+      resolve?.(credentials);
+    },
     exit: () => {
       exitHandler?.();
     },
@@ -369,6 +414,7 @@ function ChatScreen({
     state.resumePicker === null &&
     state.modePicker === null &&
     state.modelPicker === null &&
+    state.loginPrompt === null &&
     !slashDismissed &&
     slashMatches.length > 0;
   const safeSlashSelected =
@@ -420,7 +466,12 @@ function ChatScreen({
     const current = controller.getState();
     const isCtrlC = key.ctrl && input.toLowerCase() === "c";
 
-    if (current.resumePicker || current.modePicker || current.modelPicker) {
+    if (
+      current.resumePicker ||
+      current.modePicker ||
+      current.modelPicker ||
+      current.loginPrompt
+    ) {
       return;
     }
 
@@ -554,7 +605,12 @@ function ChatScreen({
   return h(
     Box,
     { width: cols, height: termRows, flexDirection: "column" },
-    h(ChatHeader, { model: state.model, cwd: state.cwd }),
+    h(ChatHeader, {
+      model: state.model,
+      cwd: state.cwd,
+      username: state.username,
+      isLoggedOut: state.isLoggedOut,
+    }),
     h(ChatMessages, {
       entries: state.entries,
       cols,
@@ -596,7 +652,14 @@ function ChatScreen({
                 onSelect: (model) => controller.resolveModelSelection(model),
                 onCancel: () => controller.resolveModelSelection(null),
               })
-            : null,
+            : state.loginPrompt
+              ? h(ChatLoginPrompt, {
+                  initialUsername: state.loginPrompt.initialUsername,
+                  cols,
+                  onSubmit: (credentials) => controller.resolveLogin(credentials),
+                  onCancel: () => controller.resolveLogin(null),
+                })
+              : null,
     h(ChatPrompt, {
       cols,
       draft,
@@ -610,7 +673,8 @@ function ChatScreen({
         state.pendingPermission !== null ||
         state.resumePicker !== null ||
         state.modePicker !== null ||
-        state.modelPicker !== null,
+        state.modelPicker !== null ||
+        state.loginPrompt !== null,
       onChange: handleDraftChange,
       onSubmit: handleSubmit,
       onCycleMode,

@@ -1,25 +1,24 @@
 import chalk from "chalk";
 import "dotenv/config";
 import { execa } from "execa";
+import {
+  getKeyringLabel,
+  resolveApiKey,
+  type CredentialOptions,
+  type ResolvedApiKey,
+} from "./credentials.js";
 
-export function requireApiKey(): string {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) {
+export function requireApiKey(options?: CredentialOptions): string {
+  const resolved = resolveApiKey(options);
+  if (!resolved) {
     throw new Error(
-      "Missing ANTHROPIC_API_KEY. Copy .env.example to .env and add your key."
+      `Missing ANTHROPIC_API_KEY. Run "pnpm dev login" (or "pnpm dev wakeup") to set up your username and API key securely in ${getKeyringLabel()}.`
     );
   }
-  return key;
+  return resolved.apiKey;
 }
 
-
-export type EnvCheck = {
-  ok: boolean;
-  label: string;
-  detail?: string;
-};
-
-export async function getEnvironmentChecks(): Promise<EnvCheck[]> {
+export async function ensureNodeVersion(): Promise<string> {
   const { stdout } = await execa("node", ["-v"]);
   const version = stdout.trim();
   const major = parseInt(version.replace(/^v/, "").split(".")[0] ?? "0", 10);
@@ -28,11 +27,40 @@ export async function getEnvironmentChecks(): Promise<EnvCheck[]> {
     throw new Error(`Node.js 18+ required (found ${version})`);
   }
 
-  requireApiKey();
-  return [
+  return version;
+}
+
+export type EnvCheck = {
+  ok: boolean;
+  label: string;
+  detail?: string;
+};
+
+export async function getEnvironmentChecks(
+  options?: CredentialOptions & { resolved?: ResolvedApiKey }
+): Promise<EnvCheck[]> {
+  const version = await ensureNodeVersion();
+  const resolved = options?.resolved ?? resolveApiKey(options);
+
+  if (!resolved) {
+    requireApiKey(options);
+  }
+
+  const keyDetail =
+    resolved?.source === "keyring"
+      ? `saved in ${resolved.storageLabel}`
+      : "detected in environment";
+
+  const checks: EnvCheck[] = [
     { ok: true, label: "Node.js", detail: `${version}  (>= 18 required)` },
-    { ok: true, label: "ANTHROPIC_API_KEY", detail: "detected in environment" },
+    { ok: true, label: "ANTHROPIC_API_KEY", detail: keyDetail },
   ];
+
+  if (resolved?.username) {
+    checks.push({ ok: true, label: "Account", detail: resolved.username });
+  }
+
+  return checks;
 }
 
 export async function checkEnvironment(): Promise<void> {

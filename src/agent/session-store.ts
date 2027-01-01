@@ -121,6 +121,8 @@ export function sanitizeEntriesForSave(entries: ChatEntry[]): ChatEntry[] {
       return !(
         trimmed === "/exit" ||
         trimmed === "/clear" ||
+        trimmed === "/login" ||
+        trimmed === "/logout" ||
         trimmed === "/resume" ||
         trimmed.startsWith("/resume ")
       );

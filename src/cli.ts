@@ -1,6 +1,8 @@
 import { Command } from "commander";
 import { printBanner } from "./ui/banner.js";
-import { requireApiKey } from "./config/env.js";
+import { ensureNodeVersion } from "./config/env.js";
+import { getKeyringLabel, resolveApiKey } from "./config/credentials.js";
+import { ensureApiKeyInteractive, promptForLogin, runLogout } from "./commands/auth.js";
 import chalk from "chalk";
 import { runQuery } from "./agent/run-query.js";
 import { CliMode, parseCliMode } from "./agent/modes.js";
@@ -30,13 +32,38 @@ export function createCli() {
             printBanner();
         });
 
-    
+    program.command("login")
+        .description("Log in with your username and save your API key securely")
+        .action(async () => {
+            await promptForLogin();
+        });
+
+    program.command("logout")
+        .description("Log out and remove your saved API key from the OS keyring")
+        .action(async () => {
+            const result = await runLogout();
+            if (result.deletedKey || result.clearedUsername) {
+                console.log(
+                    chalk.green("✔ ") +
+                        `Logged out · removed saved credentials from ${result.storageLabel}`
+                );
+            } else {
+                console.log(chalk.dim("No saved credentials found to remove."));
+            }
+            if (result.hadEnvKey) {
+                console.log(
+                    chalk.yellow(
+                        "Note: ANTHROPIC_API_KEY is also set in your environment or .env file."
+                    )
+                );
+            }
+        });
 
     program.command("talk")
         .description("Send one shot prompt to the agent")
         .argument("<prompt>", "The prompt to send to the agent ")
         .action(async (prompt: string, opts: { verbose?: boolean }) => {
-            requireApiKey();
+            await ensureApiKeyInteractive();
             await runQuery(prompt, { verbose: opts.verbose });
         })
 
@@ -47,16 +74,17 @@ export function createCli() {
           await wakeUp();
         });
 
-        program.command("chat")
+    program.command("chat")
         .description("Interactive streaming chat session")
         .option("-m --mode <mode> ", "agent | ask | plan", "agent")
         .option("-v, --verbose", "Show agent loop message types", false)
         .action(
             async ( opts: { mode: string, verbose: boolean }) => {
-                requireApiKey();
+                const resolved = await ensureApiKeyInteractive();
                 await startChat({
                     mode: parseMode(opts.mode), 
-                    verbose: opts.verbose
+                    verbose: opts.verbose,
+                    username: resolved.username,
                 })
             }
         )
@@ -65,21 +93,27 @@ export function createCli() {
         .command("doctor")
         .description("Check environment is ready")
         .action(async () => {
-            const { execa } = await import("execa");
-            const { stdout } = await execa("node", ["-v"]);
-
-            if (Number(stdout.slice(1)) < 18) {
-                throw new Error("Node.js version 18 or higher is required");
+            const version = await ensureNodeVersion();
+            const resolved = resolveApiKey();
+            if (!resolved) {
+                throw new Error(
+                    `ANTHROPIC_API_KEY is not set. Run "pnpm dev login" to save it securely in ${getKeyringLabel()}.`
+                );
             }
 
-            // 2. Check Anthropic API key is set 
-            const apiKey = requireApiKey();
-            if (!apiKey) {
-                throw new Error("ANTHROPIC_API_KEY is not set")
+            console.log(chalk.green(`✔ Node.js ${version} (>= 18)`));
+            console.log(
+                chalk.green(
+                    `✔ Anthropic API Key is set (${
+                        resolved.source === "keyring"
+                            ? `saved in ${resolved.storageLabel}`
+                            : "environment"
+                    })`
+                )
+            );
+            if (resolved.username) {
+                console.log(chalk.green(`✔ Logged in as ${resolved.username}`));
             }
-
-            console.log(chalk.green("✔️ Node.js Is >= 18"));
-            console.log(chalk.green("✔️ Anthropic API Key is set"));
         })
 
     return program;

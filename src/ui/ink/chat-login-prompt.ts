@@ -1,0 +1,155 @@
+import { createElement as h, useState, type ReactElement } from "react";
+import { Box, Text, useInput } from "ink";
+import {
+  getKeyringLabel,
+  validateApiKey,
+  validateUsername,
+} from "../../config/credentials.js";
+
+export type LoginCredentialsInput = {
+  username: string;
+  apiKey: string;
+};
+
+export type ChatLoginPromptProps = {
+  initialUsername?: string | null;
+  cols?: number;
+  onSubmit: (credentials: LoginCredentialsInput) => void;
+  onCancel: () => void;
+};
+
+function sanitizeInputChunk(raw: string): string {
+  // Strip bracketed paste wrappers and control characters while keeping printable text.
+  return raw
+    .replace(/\x1b\[[0-9;]*[a-zA-Z~]/g, "")
+    .replace(/[\r\n\t]/g, "");
+}
+
+export function ChatLoginPrompt({
+  initialUsername,
+  cols = 80,
+  onSubmit,
+  onCancel,
+}: ChatLoginPromptProps): ReactElement {
+  const [step, setStep] = useState<"username" | "apiKey">("username");
+  const [username, setUsername] = useState(initialUsername?.trim() ?? "");
+  const [apiKey, setApiKey] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const storageLabel = getKeyringLabel();
+
+  useInput((input, key) => {
+    if (key.escape || (key.ctrl && input.toLowerCase() === "c")) {
+      onCancel();
+      return;
+    }
+
+    if (key.ctrl || key.meta || key.upArrow || key.downArrow || key.pageUp || key.pageDown) {
+      return;
+    }
+
+    if (key.return) {
+      if (step === "username") {
+        const check = validateUsername(username);
+        if (check !== true) {
+          setError(check);
+          return;
+        }
+        setError(null);
+        setStep("apiKey");
+        return;
+      }
+
+      const check = validateApiKey(apiKey);
+      if (check !== true) {
+        setError(check);
+        return;
+      }
+      setError(null);
+      onSubmit({ username: username.trim(), apiKey: apiKey.trim() });
+      return;
+    }
+
+    if (key.backspace || key.delete) {
+      setError(null);
+      if (step === "username") {
+        setUsername((prev) => prev.slice(0, -1));
+      } else {
+        setApiKey((prev) => prev.slice(0, -1));
+      }
+      return;
+    }
+
+    if (!key.tab && !key.leftArrow && !key.rightArrow && input.length > 0) {
+      const cleaned = sanitizeInputChunk(input);
+      if (!cleaned) return;
+      setError(null);
+      if (step === "username") {
+        setUsername((prev) => prev + cleaned);
+      } else {
+        setApiKey((prev) => prev + cleaned.replace(/\s+/g, ""));
+      }
+    }
+  });
+
+  const innerWidth = Math.max(24, cols - 6);
+  const maxMaskedLen = Math.max(12, innerWidth - 22);
+  const maskedKey =
+    apiKey.length > maxMaskedLen
+      ? `${"•".repeat(maxMaskedLen - 1)}… (${apiKey.length})`
+      : "•".repeat(apiKey.length);
+
+  return h(
+    Box,
+    {
+      flexDirection: "column",
+      flexShrink: 0,
+      borderStyle: "round",
+      borderColor: "cyan",
+      paddingX: 1,
+      marginX: 1,
+      marginBottom: 1,
+    },
+    h(
+      Box,
+      { width: innerWidth },
+      h(
+        Text,
+        { wrap: "truncate-end" },
+        h(Text, { color: "cyan", bold: true }, "✳ Login to CodeSathi"),
+        h(Text, { dimColor: true }, `  · saves securely to ${storageLabel}`)
+      )
+    ),
+    h(
+      Box,
+      { flexDirection: "row", marginTop: 1 },
+      h(Text, { color: step === "username" ? "cyan" : "green" }, step === "username" ? "❯ " : "✔ "),
+      h(Text, { bold: step === "username" }, "Username: "),
+      h(
+        Text,
+        { color: step === "username" ? "white" : "gray" },
+        username || (step === "username" ? "" : "(none)")
+      ),
+      step === "username" ? h(Text, { color: "cyan" }, "▌") : null
+    ),
+    step === "apiKey"
+      ? h(
+          Box,
+          { flexDirection: "row" },
+          h(Text, { color: "cyan" }, "❯ "),
+          h(Text, { bold: true }, "API key:  "),
+          h(Text, { color: "white" }, maskedKey),
+          h(Text, { color: "cyan" }, "▌")
+        )
+      : null,
+    error
+      ? h(Box, { marginTop: 1 }, h(Text, { color: "red" }, `✗ ${error}`))
+      : null,
+    h(
+      Text,
+      { dimColor: true, wrap: "truncate-end" },
+      step === "username"
+        ? "Enter to continue · Esc to cancel"
+        : "Paste or type key (hidden) · Enter to save · Esc to cancel"
+    )
+  );
+}

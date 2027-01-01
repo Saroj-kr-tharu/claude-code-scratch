@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { readUsernameSync } from "../config/credentials.js";
 
 export const SCENE_WIDTH = 80;
 export const WIDE_SCENE_WIDTH = 96;
@@ -128,7 +129,7 @@ function centerLine(
     return frameLine(" ".repeat(left) + colored, left + visibleLength, innerWidth);
 }
 
-export function buildBannerLines(cols?: number): string[] {
+export function buildBannerLines(cols?: number, username?: string | null): string[] {
     const termCols = cols ?? process.stdout.columns ?? XL_SCENE_WIDTH;
     const xl = termCols >= XL_SCENE_WIDTH;
     const spacious = termCols >= WIDE_SCENE_WIDTH;
@@ -136,9 +137,31 @@ export function buildBannerLines(cols?: number): string[] {
     const letterGap = spacious ? " " : "";
     const heroGap = xl ? "     " : spacious ? "    " : "   ";
 
+    const resolvedUser = username !== undefined ? username : readUsernameSync();
+    const trimmedUser = resolvedUser?.trim() || "";
+    const maxUserDisplay = Math.max(8, inner - 14);
+    const displayUser =
+        trimmedUser.length > maxUserDisplay
+            ? `${trimmedUser.slice(0, maxUserDisplay - 1)}…`
+            : trimmedUser;
+
     const lines: string[] = [];
     lines.push(THEME.border("╭" + "─".repeat(inner) + "╮"));
-    lines.push(frameLine("", 0, inner));
+    if (displayUser) {
+        const rightMargin = 2;
+        const userPlain = `Welcome, ${displayUser}`;
+        const userColored = THEME.subtitle("Welcome, ") + THEME.tagSathi(displayUser);
+        const leftPad = Math.max(0, inner - rightMargin - userPlain.length);
+        lines.push(
+            frameLine(
+                " ".repeat(leftPad) + userColored,
+                leftPad + userPlain.length,
+                inner
+            )
+        );
+    } else {
+        lines.push(frameLine("", 0, inner));
+    }
 
     // Hero row: hollow CodeSathi wordmark + golden owl mascot
     const codeRows = [0, 1, 2, 3, 4, 5].map((r) =>
@@ -253,12 +276,22 @@ export function buildBannerLines(cols?: number): string[] {
     return lines;
 }
 
-export function buildCompactBannerLines(cols: number): string[] {
+export function buildCompactBannerLines(
+    cols: number,
+    username?: string | null
+): string[] {
+    const resolvedUser = username !== undefined ? username : readUsernameSync();
+    const trimmedUser = resolvedUser?.trim() || "";
+    const userSuffix =
+        trimmedUser && cols >= 36
+            ? THEME.motto(" · ") + THEME.tagSathi(trimmedUser.slice(0, 20))
+            : "";
     const lines = [
         THEME.code("Code") +
             THEME.sathi("Sathi") +
             "  " +
-            THEME.owl("(o,o) >_"),
+            THEME.owl("(o,o) >_") +
+            userSuffix,
     ];
     if (cols >= 32) {
         lines.push(
@@ -281,14 +314,14 @@ export function buildCompactBannerLines(cols: number): string[] {
     return lines;
 }
 
-export function printBanner(): void {
+export function printBanner(username?: string | null): void {
     const cols = process.stdout.columns ?? WIDE_SCENE_WIDTH;
     const rows = process.stdout.rows ?? 24;
 
     if (cols < SCENE_WIDTH || rows < SCENE_HEIGHT) {
-        console.log(buildCompactBannerLines(cols).join("\n"));
+        console.log(buildCompactBannerLines(cols, username).join("\n"));
         return;
     }
 
-    console.log(buildBannerLines(cols).join("\n"));
+    console.log(buildBannerLines(cols, username).join("\n"));
 }

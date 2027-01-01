@@ -10,6 +10,7 @@ const ACCENT = "#2DD4BF";
 
 export type WakeUpScreenProps = {
   checks: EnvCheck[];
+  username?: string | null;
   columns?: number;
   rows?: number;
   interactive?: boolean;
@@ -19,6 +20,7 @@ export type WakeUpScreenProps = {
 
 export function WakeUpScreen({
   checks,
+  username,
   columns,
   rows,
   interactive = true,
@@ -76,7 +78,12 @@ export function WakeUpScreen({
   return h(
     Box,
     { flexDirection: "column", gap: sectionGap },
-    h(Banner, { columns: cols, rows: termRows, forceCompact: forceCompactBanner }),
+    h(Banner, {
+      columns: cols,
+      rows: termRows,
+      forceCompact: forceCompactBanner,
+      username,
+    }),
     h(
       Box,
       { flexDirection: "column" },
@@ -131,12 +138,16 @@ export function WakeUpScreen({
   );
 }
 
-export async function runWakeUpInk(checks: EnvCheck[]): Promise<CliMode | null> {
+export async function runWakeUpInk(
+  checks: EnvCheck[],
+  username?: string | null
+): Promise<CliMode | null> {
   let result: CliMode | null = null;
 
   const instance = render(
     h(WakeUpScreen, {
       checks,
+      username,
       onSelect: (mode) => {
         result = mode;
       },

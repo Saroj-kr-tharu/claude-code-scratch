@@ -35,5 +35,7 @@ export const SLASH_COMMANDS = [
     { command: "/resume [id]", description: "List and reopen a saved chat" },
     { command: "/help", description: "Show slash commands" },
     { command: "/context", description: "Show context window usage" },
+    { command: "/login", description: "Log in with username and API key" },
+    { command: "/logout", description: "Log out and remove saved API key" },
     { command: "/exit", description: "End the chat session" },
 ] as const;

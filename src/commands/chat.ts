@@ -34,6 +34,12 @@ import {
 } from "../agent/project-memory.js";
 import { CLI_MODES, SLASH_COMMANDS } from "../config/constants.js";
 import {
+  clearCredentials,
+  getKeyringLabel,
+  readUsernameSync,
+  saveCredentials,
+} from "../config/credentials.js";
+import {
   BASE_OPTIONS,
   cliModeToPermissionMode,
   parseCliMode,
@@ -48,6 +54,7 @@ import {
 export type ChatOptions = {
   mode?: CliMode;
   verbose?: boolean;
+  username?: string | null;
 };
 
 type SessionCostState = {
@@ -184,6 +191,8 @@ async function handleSlashCommand(
     onModel: (modelArg?: string) => Promise<void>;
     onCost: () => void;
     onInit: (notes?: string) => Promise<void>;
+    onLogin: () => Promise<void>;
+    onLogout: () => Promise<void>;
   }
 ): Promise<{ handled: boolean; exit?: boolean }> {
   const trimmed = line.trim();
@@ -198,6 +207,16 @@ async function handleSlashCommand(
 
   if (trimmed === "/exit") {
     return { handled: true, exit: true };
+  }
+
+  if (trimmed === "/login") {
+    await actions.onLogin();
+    return { handled: true };
+  }
+
+  if (trimmed === "/logout") {
+    await actions.onLogout();
+    return { handled: true };
   }
 
   if (trimmed === "/clear") {
@@ -254,12 +273,15 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   const { mode: initialMode = "agent", verbose = false } = options;
   const cwd = process.cwd();
   const canWriteFiles = initialMode === "agent";
+  const initialUsername =
+    options.username !== undefined ? options.username : readUsernameSync();
 
   const ui = createChatController({
     mode: initialMode,
     model: BASE_OPTIONS.model,
     effort: BASE_OPTIONS.effort,
     cwd,
+    username: initialUsername,
   });
 
   const onPrompt = (req: Parameters<ChatUiController["requestPermission"]>[0]) =>
@@ -267,6 +289,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
   let activeModel: string = BASE_OPTIONS.model;
   let session: AgentSession = createSession(initialMode, onPrompt, undefined, activeModel);
+  let loggedOut = false;
   let currentSession: SavedSession = createSessionDraft({
     cwd,
     mode: initialMode,
@@ -824,7 +847,92 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     });
   };
 
+  const handleLogin = async () => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before logging in.",
+      });
+      return;
+    }
+
+    const credentials = await ui.requestLogin(ui.getState().username);
+    if (!credentials) {
+      ui.appendEntry({ kind: "system", text: "Login cancelled." });
+      return;
+    }
+
+    try {
+      const saved = await saveCredentials(credentials.username, credentials.apiKey);
+      const previousSession = session;
+      const nextGen = ++sessionGeneration;
+      loggedOut = false;
+      ui.setUsername(saved.username);
+      ui.setLoggedOut(false);
+
+      closeAgentSession(previousSession);
+      session = createSession(
+        previousSession.mode,
+        onPrompt,
+        currentSession.sdkSessionId ?? undefined,
+        activeModel
+      );
+      processing = processSession(session, nextGen);
+
+      ui.appendEntry({
+        kind: "system",
+        text: `Logged in as ${saved.username} · API key saved securely in ${saved.storageLabel}.`,
+      });
+    } catch (error) {
+      ui.appendEntry({
+        kind: "error",
+        text: `Failed to save credentials: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
+  const handleLogout = async () => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before logging out.",
+      });
+      return;
+    }
+
+    try {
+      const storageLabel = getKeyringLabel();
+      const result = await clearCredentials();
+      const previousSession = session;
+      sessionGeneration += 1;
+      loggedOut = true;
+      ui.setUsername(null);
+      ui.setLoggedOut(true);
+      closeAgentSession(previousSession);
+
+      const envNote = result.hadEnvKey
+        ? " Note: ANTHROPIC_API_KEY is also set in your environment or .env file and may reload on next launch."
+        : "";
+      ui.appendEntry({
+        kind: "system",
+        text: `Logged out · removed saved API key from ${storageLabel}.${envNote} Type /login to sign in again or /exit to quit.`,
+      });
+    } catch (error) {
+      ui.appendEntry({
+        kind: "error",
+        text: `Failed to log out: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
   const sendPromptTurn = async (prompt: string): Promise<void> => {
+    if (loggedOut) {
+      ui.appendEntry({
+        kind: "error",
+        text: "You are logged out. Run /login to sign in with your username and API key.",
+      });
+      return;
+    }
     if (turnStartedAt !== null) return;
     const mentions = await validateFileMentions(prompt, cwd);
     if (turnStartedAt !== null) return;
@@ -1059,6 +1167,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     if (ui.getState().modelPicker) {
       ui.resolveModelSelection(null);
     }
+    if (ui.getState().loginPrompt) {
+      ui.resolveLogin(null);
+    }
     closeAgentSession(session);
   };
 
@@ -1068,12 +1179,59 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       ui.appendEntry({ kind: "user", text: line });
 
       const slash = await handleSlashCommand(line, session, ui, verbose, {
-        onResume: handleResume,
-        onClear: handleClear,
-        onMode: handleMode,
-        onModel: handleModel,
+        onResume: async (idArg) => {
+          if (loggedOut) {
+            ui.appendEntry({
+              kind: "error",
+              text: "You are logged out. Run /login first.",
+            });
+            return;
+          }
+          await handleResume(idArg);
+        },
+        onClear: async () => {
+          if (loggedOut) {
+            ui.appendEntry({
+              kind: "error",
+              text: "You are logged out. Run /login first.",
+            });
+            return;
+          }
+          await handleClear();
+        },
+        onMode: async (modeArg) => {
+          if (loggedOut) {
+            ui.appendEntry({
+              kind: "error",
+              text: "You are logged out. Run /login first.",
+            });
+            return;
+          }
+          await handleMode(modeArg);
+        },
+        onModel: async (modelArg) => {
+          if (loggedOut) {
+            ui.appendEntry({
+              kind: "error",
+              text: "You are logged out. Run /login first.",
+            });
+            return;
+          }
+          await handleModel(modelArg);
+        },
         onCost: handleCost,
-        onInit: handleInit,
+        onInit: async (notes) => {
+          if (loggedOut) {
+            ui.appendEntry({
+              kind: "error",
+              text: "You are logged out. Run /login first.",
+            });
+            return;
+          }
+          await handleInit(notes);
+        },
+        onLogin: handleLogin,
+        onLogout: handleLogout,
       });
       if (slash.handled) {
         if (slash.exit) {
@@ -1087,6 +1245,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       await sendPromptTurn(line);
     },
     onCycleMode: async () => {
+      if (loggedOut) return;
       const idx = CLI_MODES.indexOf(session.mode);
       const nextMode = CLI_MODES[(idx + 1) % CLI_MODES.length] ?? "agent";
       await session.query.setPermissionMode(cliModeToPermissionMode(nextMode));

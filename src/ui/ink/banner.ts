@@ -11,6 +11,7 @@ export type BannerProps = {
   columns?: number;
   rows?: number;
   forceCompact?: boolean;
+  username?: string | null;
 };
 
 export function Banner(props: BannerProps): ReactElement {
@@ -22,8 +23,8 @@ export function Banner(props: BannerProps): ReactElement {
     props.forceCompact || cols < SCENE_WIDTH || rows < SCENE_HEIGHT;
 
   const lines = useCompact
-    ? buildCompactBannerLines(cols)
-    : buildBannerLines(cols);
+    ? buildCompactBannerLines(cols, props.username)
+    : buildBannerLines(cols, props.username);
 
   return h(
     Box,
