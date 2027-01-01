@@ -32,6 +32,11 @@ import {
   PROJECT_MEMORY_FILE,
   type ProjectMemoryStatus,
 } from "../agent/project-memory.js";
+import {
+  formatUndoList,
+  formatUndoResult,
+  UndoStore,
+} from "../agent/undo-store.js";
 import { CLI_MODES, SLASH_COMMANDS } from "../config/constants.js";
 import {
   clearCredentials,
@@ -189,6 +194,7 @@ async function handleSlashCommand(
     onClear: () => Promise<void>;
     onMode: (modeArg?: string) => Promise<void>;
     onModel: (modelArg?: string) => Promise<void>;
+    onUndo: (undoArg?: string) => Promise<void>;
     onCost: () => void;
     onInit: (notes?: string) => Promise<void>;
     onLogin: () => Promise<void>;
@@ -241,6 +247,12 @@ async function handleSlashCommand(
     return { handled: true };
   }
 
+  if (trimmed === "/undo" || trimmed.startsWith("/undo ")) {
+    const undoArg = trimmed.slice("/undo".length).trim() || undefined;
+    await actions.onUndo(undoArg);
+    return { handled: true };
+  }
+
   if (trimmed === "/resume" || trimmed.startsWith("/resume ")) {
     const idArg = trimmed.slice("/resume".length).trim() || undefined;
     await actions.onResume(idArg);
@@ -288,7 +300,14 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     ui.requestPermission(req);
 
   let activeModel: string = BASE_OPTIONS.model;
-  let session: AgentSession = createSession(initialMode, onPrompt, undefined, activeModel);
+  const undoStore = new UndoStore({ cwd });
+  let session: AgentSession = createSession(
+    initialMode,
+    onPrompt,
+    undefined,
+    activeModel,
+    undoStore
+  );
   let loggedOut = false;
   let currentSession: SavedSession = createSessionDraft({
     cwd,
@@ -647,6 +666,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
               }
             }
             turnStartedAt = null;
+            undoStore.endTurn();
             resetTurnTracking();
             ui.finishTurn(summary);
             void saveCurrentSession(summary);
@@ -663,6 +683,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       finalizePendingTools(true, wasInterrupted);
       resetTurnTracking();
       turnStartedAt = null;
+      undoStore.endTurn();
       ui.finishTurn();
       if (wasInterrupted) {
         ui.appendEntry({ kind: "system", text: "Interrupted by user." });
@@ -713,6 +734,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     interrupting = false;
     pendingInitBaseline = null;
     turnStartedAt = null;
+    undoStore.clear();
     resetTurnTracking();
     archiveAndResetConversationCost();
 
@@ -725,7 +747,13 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     });
     hasPersisted = false;
 
-    session = createSession(session.mode, onPrompt, undefined, activeModel);
+    session = createSession(
+      session.mode,
+      onPrompt,
+      undefined,
+      activeModel,
+      undoStore
+    );
 
     ui.restoreSession({
       entries: [],
@@ -847,6 +875,49 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     });
   };
 
+  const handleUndo = async (undoArg?: string) => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before running /undo.",
+      });
+      return;
+    }
+
+    const arg = undoArg?.trim().toLowerCase();
+    if (arg === "list") {
+      ui.appendEntry({
+        kind: "system",
+        text: formatUndoList(undoStore.listCheckpoints()),
+      });
+      return;
+    }
+
+    if (arg && arg !== "--force" && arg !== "-f") {
+      ui.appendEntry({
+        kind: "error",
+        text: `Unknown /undo option: "${undoArg}". Use /undo, /undo list, or /undo --force.`,
+      });
+      return;
+    }
+
+    const force = arg === "--force" || arg === "-f";
+    const result = await undoStore.undoLatest({ force });
+    if (!result) {
+      ui.appendEntry({
+        kind: "system",
+        text: "Nothing to undo — no file edits recorded in this session.",
+      });
+      return;
+    }
+
+    const hasError = result.files.some((file) => file.status === "error");
+    ui.appendEntry({
+      kind: result.hasConflicts || hasError ? "error" : "system",
+      text: formatUndoResult(result),
+    });
+  };
+
   const handleLogin = async () => {
     if (turnStartedAt !== null) {
       ui.appendEntry({
@@ -875,7 +946,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         previousSession.mode,
         onPrompt,
         currentSession.sdkSessionId ?? undefined,
-        activeModel
+        activeModel,
+        undoStore
       );
       processing = processSession(session, nextGen);
 
@@ -925,7 +997,10 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     }
   };
 
-  const sendPromptTurn = async (prompt: string): Promise<void> => {
+  const sendPromptTurn = async (
+    prompt: string,
+    checkpointLabel?: string
+  ): Promise<void> => {
     if (loggedOut) {
       ui.appendEntry({
         kind: "error",
@@ -951,6 +1026,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     }
     interrupting = false;
     turnStartedAt = Date.now();
+    undoStore.beginTurn(checkpointLabel ?? prompt);
     resetTurnTracking();
     ui.startTurn();
     session.inputQueue.push(prompt);
@@ -1009,7 +1085,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         ? `Initializing project memory — inspecting this repo to update ${PROJECT_MEMORY_FILE}…`
         : `Initializing project memory — inspecting this repo to create ${PROJECT_MEMORY_FILE}…`,
     });
-    await sendPromptTurn(prompt);
+    await sendPromptTurn(prompt, notes ? `/init ${notes}` : "/init");
   };
 
   const resumeToSession = async (loaded: SavedSession) => {
@@ -1022,6 +1098,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     interrupting = false;
     pendingInitBaseline = null;
     turnStartedAt = null;
+    undoStore.clear();
     resetTurnTracking();
     archiveAndResetConversationCost();
 
@@ -1038,7 +1115,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       loaded.mode,
       onPrompt,
       loaded.sdkSessionId ?? undefined,
-      loaded.model || undefined
+      loaded.model || undefined,
+      undoStore
     );
 
     ui.restoreSession({
@@ -1148,6 +1226,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       finalizePendingTools(true, true);
       resetTurnTracking();
       turnStartedAt = null;
+      undoStore.endTurn();
       ui.finishTurn();
       ui.appendEntry({
         kind: "error",
@@ -1220,6 +1299,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
           await handleModel(modelArg);
         },
         onCost: handleCost,
+        onUndo: handleUndo,
         onInit: async (notes) => {
           if (loggedOut) {
             ui.appendEntry({

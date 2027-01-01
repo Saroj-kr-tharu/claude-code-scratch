@@ -1,8 +1,14 @@
-import type { Options, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  HookCallbackMatcher,
+  HookEvent,
+  Options,
+  PermissionMode,
+} from "@anthropic-ai/claude-agent-sdk";
 import { PermissionPromptHandler } from "../ui/ink/permission.js";
 import { createPermissionHandler } from "./permission.js";
 import { createSafetyHooks } from "./hooks.js";
 import { buildProjectMemoryAppend } from "./project-memory.js";
+import { mergeHooks } from "./undo-store.js";
 // import {
 //   createPermissionHandler,
 //   type PermissionPromptHandler,
@@ -44,7 +50,8 @@ export function cliModeToPermissionMode(mode: CliMode): PermissionMode {
 export function buildModeOptions(
   mode: CliMode,
   onPrompt?: PermissionPromptHandler,
-  cwd: string = process.cwd()
+  cwd: string = process.cwd(),
+  extraHooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>
 ): Options {
   const memoryAppend = buildProjectMemoryAppend(cwd);
   const systemPromptOption: Partial<Pick<Options, "systemPrompt">> =
@@ -57,12 +64,16 @@ export function buildModeOptions(
           },
         }
       : {};
+  const hooks = extraHooks
+    ? mergeHooks(BASE_OPTIONS.hooks, extraHooks)
+    : BASE_OPTIONS.hooks;
 
   switch (mode) {
     case "agent":
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        hooks,
         permissionMode: "default" satisfies PermissionMode,
         canUseTool: createPermissionHandler(onPrompt),
       };
@@ -70,6 +81,7 @@ export function buildModeOptions(
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        hooks,
         permissionMode: "dontAsk" satisfies PermissionMode,
         allowedTools: [...READ_TOOLS],
         disallowedTools: [...BLOCKED_WRITE_TOOLS],
@@ -78,6 +90,7 @@ export function buildModeOptions(
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        hooks,
         permissionMode: "plan" satisfies PermissionMode,
         allowedTools: [...READ_TOOLS],
         disallowedTools: [...BLOCKED_WRITE_TOOLS],
