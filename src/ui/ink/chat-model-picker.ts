@@ -1,6 +1,7 @@
 import { createElement as h, useState, type ReactElement } from "react";
 import { Box, Text, useInput } from "ink";
 import { isSameModel, type ModelOption } from "../../agent/models.js";
+import { theme } from "../theme.js";
 
 export type ChatModelPickerProps = {
   models: ModelOption[];
@@ -71,7 +72,7 @@ export function ChatModelPicker({
       flexDirection: "column",
       flexShrink: 0,
       borderStyle: "round",
-      borderColor: "cyan",
+      borderColor: theme.accent,
       paddingX: 1,
       marginX: 1,
       marginBottom: 1,
@@ -82,11 +83,11 @@ export function ChatModelPicker({
       h(
         Text,
         null,
-        h(Text, { color: "cyan", bold: true }, "✳ Switch model"),
-        h(Text, { dimColor: true }, `  (${models.length} available)`)
+        h(Text, { color: theme.accent, bold: true }, "✳ Switch model"),
+        h(Text, { color: theme.muted }, `  (${models.length} available)`)
       )
     ),
-    aboveCount > 0 ? h(Text, { dimColor: true }, `  ↑ ${aboveCount} more`) : null,
+    aboveCount > 0 ? h(Text, { color: theme.muted }, `  ↑ ${aboveCount} more`) : null,
     h(
       Box,
       { flexDirection: "column", marginTop: 1, width: innerWidth },
@@ -105,18 +106,18 @@ export function ChatModelPicker({
             h(
               Text,
               { wrap: "truncate-end" },
-              h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
+              h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
               h(
                 Text,
-                { bold: active, color: active ? "white" : undefined },
+                { bold: active, color: active ? theme.text : theme.muted },
                 model.displayName
               ),
-              isCurrent ? h(Text, { color: "cyan" }, " (current)") : null
+              isCurrent ? h(Text, { color: theme.accent }, " (current)") : null
             ),
             active
               ? h(
                   Text,
-                  { dimColor: true, wrap: "truncate-end" },
+                  { color: theme.muted, wrap: "truncate-end" },
                   `  ${model.id} · ${model.description}`
                 )
               : null
@@ -138,13 +139,13 @@ export function ChatModelPicker({
             h(
               Text,
               { wrap: "truncate-end" },
-              h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
+              h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
               h(
                 Text,
-                { bold: active, color: active ? "white" : undefined },
+                { bold: active, color: active ? theme.text : theme.muted },
                 model.displayName
               ),
-              isCurrent ? h(Text, { color: "cyan" }, " (current)") : null
+              isCurrent ? h(Text, { color: theme.accent }, " (current)") : null
             )
           ),
           h(
@@ -152,18 +153,18 @@ export function ChatModelPicker({
             { flexShrink: 1 },
             h(
               Text,
-              { dimColor: true, wrap: "truncate-end" },
+              { color: theme.muted, wrap: "truncate-end" },
               model.description
             )
           )
         );
       })
     ),
-    belowCount > 0 ? h(Text, { dimColor: true }, `  ↓ ${belowCount} more`) : null,
+    belowCount > 0 ? h(Text, { color: theme.muted }, `  ↓ ${belowCount} more`) : null,
     h(
       Box,
       { marginTop: 1 },
-      h(Text, { dimColor: true }, "↑↓ navigate · ⏎ switch · Esc cancel")
+      h(Text, { color: theme.muted }, "↑↓ navigate · ⏎ switch · Esc cancel")
     )
   );
 }

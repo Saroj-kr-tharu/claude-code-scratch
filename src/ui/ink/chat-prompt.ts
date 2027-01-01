@@ -14,6 +14,7 @@ import {
   normalizePromptHistory,
 } from "../../agent/prompt-history.js";
 import { EFFORT_SYMBOLS } from "../../config/constants.js";
+import { theme } from "../theme.js";
 import {
   ChatSlashMenu,
   getSlashMenuWindowStart,
@@ -24,11 +25,17 @@ import {
 const SPINNER_FRAMES = ["✻", "✶", "✳", "✢", "·", "✢", "✳", "✶"];
 const MAX_VISIBLE_DRAFT_LINES = 8;
 const MAX_VISIBLE_QUEUED_PROMPTS = 3;
-const MODE_META: Record<CliMode, { label: string; color: string }> = {
-  agent: { label: "agent mode", color: "#4ADE80" },
-  ask: { label: "ask mode", color: "#89B4FA" },
-  plan: { label: "plan mode", color: "#EAB308" },
-};
+
+function getModeMeta(mode: CliMode): { label: string; color: string } {
+  switch (mode) {
+    case "agent":
+      return { label: "agent mode", color: theme.success };
+    case "ask":
+      return { label: "ask mode", color: theme.accent };
+    case "plan":
+      return { label: "plan mode", color: theme.warning };
+  }
+}
 
 export function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -562,14 +569,14 @@ export function ChatPrompt({
                 : `↳ queued (${idx + 1}/${queuedCount}): `;
             return h(
               Text,
-              { key: `queued-${idx}`, dimColor: true, wrap: "truncate-end" },
+              { key: `queued-${idx}`, color: theme.muted, wrap: "truncate-end" },
               `  ${label}${singleLine}`
             );
           }),
           hiddenQueued > 0
             ? h(
                 Text,
-                { dimColor: true, wrap: "truncate-end" },
+                { color: theme.muted, wrap: "truncate-end" },
                 `  ↳ +${hiddenQueued} more queued`
               )
             : null
@@ -582,7 +589,7 @@ export function ChatPrompt({
         { paddingX: 1, flexShrink: 0 },
         h(
           Text,
-          { dimColor: true, wrap: "truncate-end" },
+          { color: theme.muted, wrap: "truncate-end" },
           isInterrupting
             ? `${SPINNER_FRAMES[frame] ?? "✻"} Interrupting… ${elapsedSec}s`
             : `${SPINNER_FRAMES[frame] ?? "✻"} Working... ${elapsedSec}s${queuedSuffix} · Esc or Ctrl+C to interrupt`
@@ -592,15 +599,15 @@ export function ChatPrompt({
       ? h(
           Box,
           { paddingX: 1, flexShrink: 0 },
-          h(Text, { dimColor: true, wrap: "truncate-end" }, `✻ ${lastTurnSummary}`)
+          h(Text, { color: theme.muted, wrap: "truncate-end" }, `✻ ${lastTurnSummary}`)
         )
       : h(
           Box,
           { width: cols, justifyContent: "flex-end", paddingRight: 2, flexShrink: 0 },
-          h(Text, { dimColor: true }, `${EFFORT_SYMBOLS[effort]} ${effort} · /effort`)
+          h(Text, { color: theme.muted }, `${EFFORT_SYMBOLS[effort]} ${effort} · /effort`)
         );
 
-  const modeMeta = MODE_META[mode];
+  const modeMeta = getModeMeta(mode);
   const boxWidth = Math.max(10, cols - 2);
   const safeWindowStart = menuVisible
     ? getSlashMenuWindowStart({
@@ -640,7 +647,7 @@ export function ChatPrompt({
           flexShrink: 0,
           flexDirection: "column",
           borderStyle: "round",
-          borderColor: "gray",
+          borderColor: theme.border,
           paddingX: 1,
         },
         hiddenAbove > 0
@@ -650,7 +657,7 @@ export function ChatPrompt({
               h(Text, null, "  "),
               h(
                 Text,
-                { dimColor: true },
+                { color: theme.muted },
                 `↑ ${hiddenAbove} more line${hiddenAbove === 1 ? "" : "s"}`
               )
             )
@@ -659,15 +666,15 @@ export function ChatPrompt({
           ? h(
               Box,
               { flexDirection: "row" },
-              h(Text, { bold: true, color: "white" }, "❯ "),
+              h(Text, { bold: true, color: theme.accent }, "❯ "),
               h(
                 Box,
                 { flexGrow: 1, flexShrink: 1 },
                 h(
                   Text,
                   { wrap: "truncate-end" },
-                  h(Text, { color: "white" }, "│"),
-                  h(Text, { dimColor: true }, placeholder)
+                  h(Text, { color: theme.accent }, "│"),
+                  h(Text, { color: theme.muted }, placeholder)
                 )
               )
             )
@@ -680,7 +687,7 @@ export function ChatPrompt({
                 { key: `line-${lineIdx}`, flexDirection: "row" },
                 h(
                   Text,
-                  lineIdx === 0 ? { bold: true, color: "white" } : null,
+                  lineIdx === 0 ? { bold: true, color: theme.accent } : null,
                   prefix
                 ),
                 h(
@@ -691,16 +698,16 @@ export function ChatPrompt({
                         Text,
                         { wrap: "wrap" },
                         lineText.slice(0, cursorCol).length > 0
-                          ? h(Text, { color: "white" }, lineText.slice(0, cursorCol))
+                          ? h(Text, { color: theme.text }, lineText.slice(0, cursorCol))
                           : null,
-                        h(Text, { color: "white" }, "│"),
+                        h(Text, { color: theme.accent }, "│"),
                         lineText.slice(cursorCol).length > 0
-                          ? h(Text, { color: "white" }, lineText.slice(cursorCol))
+                          ? h(Text, { color: theme.text }, lineText.slice(cursorCol))
                           : null
                       )
                     : h(
                         Text,
-                        { color: "white", wrap: "wrap" },
+                        { color: theme.text, wrap: "wrap" },
                         lineText.length > 0 ? lineText : " "
                       )
                 )
@@ -713,7 +720,7 @@ export function ChatPrompt({
               h(Text, null, "  "),
               h(
                 Text,
-                { dimColor: true },
+                { color: theme.muted },
                 `↓ ${hiddenBelow} more line${hiddenBelow === 1 ? "" : "s"}`
               )
             )
@@ -730,7 +737,7 @@ export function ChatPrompt({
         menuVisible
           ? h(
               Text,
-              { dimColor: true },
+              { color: theme.muted },
               showRangeHint && cols >= 82
                 ? `    • ↑↓ navigate · Tab complete · Enter run · Esc close    (${safeWindowStart + 1}–${visibleEnd} of ${slashCommands.length})`
                 : cols >= 64
@@ -742,9 +749,9 @@ export function ChatPrompt({
           : h(
               Text,
               null,
-              h(Text, { dimColor: true }, "    • /help for commands    • /exit to quit"),
+              h(Text, { color: theme.muted }, "    • /help for commands    • /exit to quit"),
               cols >= 76
-                ? h(Text, { dimColor: true }, "    • shift+tab to cycle")
+                ? h(Text, { color: theme.muted }, "    • shift+tab to cycle")
                 : null
             )
       )

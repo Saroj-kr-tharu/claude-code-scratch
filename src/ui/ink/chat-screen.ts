@@ -28,6 +28,8 @@ import { ChatModelPicker } from "./chat-model-picker.js";
 import { ChatPermissionPrompt } from "./chat-permission-prompt.js";
 import { ChatPrompt } from "./chat-prompt.js";
 import { ChatResumePicker } from "./chat-resume-picker.js";
+import { ChatThemePicker } from "./chat-theme-picker.js";
+import { getThemeName, setTheme as setActiveTheme, theme, type ThemeName } from "../theme.js";
 import {
   commandHasArg,
   commandRequiresArg,
@@ -60,6 +62,11 @@ export type EffortPickerState = {
   modelLabel?: string;
 };
 
+export type ThemePickerState = {
+  themes: readonly ThemeName[];
+  currentTheme: ThemeName;
+};
+
 export type LoginPromptState = {
   initialUsername: string | null;
 };
@@ -69,6 +76,7 @@ export type ChatUiState = {
   mode: CliMode;
   model: string;
   effort: EffortLevel;
+  theme: ThemeName;
   cwd: string;
   username: string | null;
   isLoggedOut: boolean;
@@ -82,6 +90,7 @@ export type ChatUiState = {
   modePicker: ModePickerState | null;
   modelPicker: ModelPickerState | null;
   effortPicker: EffortPickerState | null;
+  themePicker: ThemePickerState | null;
   loginPrompt: LoginPromptState | null;
   sessionVersion: number;
 };
@@ -106,6 +115,7 @@ export type ChatUiController = {
   setMode: (mode: CliMode) => void;
   setModel: (model: string) => void;
   setEffort: (effort: EffortLevel) => void;
+  setTheme: (theme: ThemeName) => void;
   setUsername: (username: string | null) => void;
   setLoggedOut: (isLoggedOut: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
@@ -137,6 +147,11 @@ export type ChatUiController = {
     modelLabel?: string
   ) => Promise<EffortLevel | null>;
   resolveEffortSelection: (effort: EffortLevel | null) => void;
+  requestThemeSelection: (
+    themes: readonly ThemeName[],
+    currentTheme: ThemeName
+  ) => Promise<ThemeName | null>;
+  resolveThemeSelection: (theme: ThemeName | null) => void;
   requestLogin: (
     initialUsername?: string | null
   ) => Promise<LoginCredentialsInput | null>;
@@ -148,6 +163,7 @@ export function createChatController(initial: {
   mode: CliMode;
   model: string;
   effort: EffortLevel;
+  theme?: ThemeName;
   cwd?: string;
   username?: string | null;
 }): ChatUiController {
@@ -157,6 +173,7 @@ export function createChatController(initial: {
     mode: initial.mode,
     model: initial.model,
     effort: initial.effort,
+    theme: initial.theme ?? getThemeName(),
     cwd: initial.cwd ?? process.cwd(),
     username: initial.username ?? null,
     isLoggedOut: false,
@@ -170,6 +187,7 @@ export function createChatController(initial: {
     modePicker: null,
     modelPicker: null,
     effortPicker: null,
+    themePicker: null,
     loginPrompt: null,
     sessionVersion: 0,
   };
@@ -180,6 +198,7 @@ export function createChatController(initial: {
   let modeResolver: ((mode: CliMode | null) => void) | null = null;
   let modelResolver: ((model: ModelOption | null) => void) | null = null;
   let effortResolver: ((effort: EffortLevel | null) => void) | null = null;
+  let themeResolver: ((theme: ThemeName | null) => void) | null = null;
   let loginResolver: ((credentials: LoginCredentialsInput | null) => void) | null = null;
   let cleanupPermissionAbort: (() => void) | null = null;
   let exitHandler: (() => void) | null = null;
@@ -248,6 +267,7 @@ export function createChatController(initial: {
     setMode: (mode) => setState((prev) => ({ ...prev, mode })),
     setModel: (model) => setState((prev) => ({ ...prev, model })),
     setEffort: (effort) => setState((prev) => ({ ...prev, effort })),
+    setTheme: (theme) => setState((prev) => ({ ...prev, theme })),
     setUsername: (username) => setState((prev) => ({ ...prev, username })),
     setLoggedOut: (isLoggedOut) => setState((prev) => ({ ...prev, isLoggedOut })),
     setInterrupting: (isInterrupting) =>
@@ -396,6 +416,27 @@ export function createChatController(initial: {
       );
       resolve?.(effort);
     },
+    requestThemeSelection: (themes, currentTheme) =>
+      new Promise<ThemeName | null>((resolve) => {
+        if (themeResolver) {
+          const previous = themeResolver;
+          themeResolver = null;
+          previous(null);
+        }
+        themeResolver = resolve;
+        setState((prev) => ({
+          ...prev,
+          themePicker: { themes, currentTheme },
+        }));
+      }),
+    resolveThemeSelection: (theme) => {
+      const resolve = themeResolver;
+      themeResolver = null;
+      setState((prev) =>
+        prev.themePicker === null ? prev : { ...prev, themePicker: null }
+      );
+      resolve?.(theme);
+    },
     requestLogin: (initialUsername = null) =>
       new Promise<LoginCredentialsInput | null>((resolve) => {
         if (loginResolver) {
@@ -466,6 +507,7 @@ function ChatScreen({
     state.modePicker === null &&
     state.modelPicker === null &&
     state.effortPicker === null &&
+    state.themePicker === null &&
     state.loginPrompt === null &&
     !slashDismissed &&
     slashMatches.length > 0;
@@ -506,6 +548,7 @@ function ChatScreen({
       current.modePicker ||
       current.modelPicker ||
       current.effortPicker ||
+      current.themePicker ||
       current.loginPrompt
     ) {
       return;
@@ -635,7 +678,12 @@ function ChatScreen({
 
   return h(
     Box,
-    { width: cols, height: termRows, flexDirection: "column" },
+    {
+      width: cols,
+      height: termRows,
+      flexDirection: "column",
+      backgroundColor: theme.bg,
+    },
     h(ChatHeader, {
       model: state.model,
       cwd: state.cwd,
@@ -693,14 +741,38 @@ function ChatScreen({
                   onSelect: (effort) => controller.resolveEffortSelection(effort),
                   onCancel: () => controller.resolveEffortSelection(null),
                 })
-              : state.loginPrompt
-                ? h(ChatLoginPrompt, {
-                    initialUsername: state.loginPrompt.initialUsername,
+              : state.themePicker
+                ? h(ChatThemePicker, {
+                    themes: state.themePicker.themes,
+                    currentTheme: state.themePicker.currentTheme,
                     cols,
-                    onSubmit: (credentials) => controller.resolveLogin(credentials),
-                    onCancel: () => controller.resolveLogin(null),
+                    rows: termRows,
+                    onPreview: (name) => {
+                      setActiveTheme(name);
+                      controller.setTheme(name);
+                    },
+                    onSelect: (name) => {
+                      setActiveTheme(name);
+                      controller.setTheme(name);
+                      controller.resolveThemeSelection(name);
+                    },
+                    onCancel: () => {
+                      const fallback = state.themePicker?.currentTheme;
+                      if (fallback) {
+                        setActiveTheme(fallback);
+                        controller.setTheme(fallback);
+                      }
+                      controller.resolveThemeSelection(null);
+                    },
                   })
-                : null,
+                : state.loginPrompt
+                  ? h(ChatLoginPrompt, {
+                      initialUsername: state.loginPrompt.initialUsername,
+                      cols,
+                      onSubmit: (credentials) => controller.resolveLogin(credentials),
+                      onCancel: () => controller.resolveLogin(null),
+                    })
+                  : null,
     h(ChatPrompt, {
       cols,
       draft,
@@ -717,6 +789,7 @@ function ChatScreen({
         state.modePicker !== null ||
         state.modelPicker !== null ||
         state.effortPicker !== null ||
+        state.themePicker !== null ||
         state.loginPrompt !== null,
       onChange: handleDraftChange,
       onSubmit: handleSubmit,

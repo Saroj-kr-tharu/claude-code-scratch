@@ -6,14 +6,22 @@ import {
   EFFORT_LEVELS,
   EFFORT_SYMBOLS,
 } from "../../config/constants.js";
+import { theme } from "../theme.js";
 
-const EFFORT_COLORS: Record<EffortLevel, string> = {
-  low: "gray",
-  medium: "cyan",
-  high: "blue",
-  xhigh: "yellow",
-  max: "magenta",
-};
+function getEffortColor(level: EffortLevel): string {
+  switch (level) {
+    case "low":
+      return theme.border;
+    case "medium":
+      return theme.accent;
+    case "high":
+      return theme.success;
+    case "xhigh":
+      return theme.warning;
+    case "max":
+      return theme.error;
+  }
+}
 
 export type ChatEffortPickerProps = {
   levels?: readonly EffortLevel[];
@@ -78,7 +86,7 @@ export function ChatEffortPicker({
       flexDirection: "column",
       flexShrink: 0,
       borderStyle: "round",
-      borderColor: "cyan",
+      borderColor: theme.accent,
       paddingX: 1,
       marginX: 1,
       marginBottom: 1,
@@ -89,17 +97,17 @@ export function ChatEffortPicker({
       h(
         Text,
         null,
-        h(Text, { color: "cyan", bold: true }, "◐ Switch effort"),
+        h(Text, { color: theme.accent, bold: true }, "◐ Switch effort"),
         h(
           Text,
-          { dimColor: true },
+          { color: theme.muted },
           modelLabel
             ? `  (${modelLabel} · ${levels.length} available)`
             : `  (${levels.length} available)`
         )
       )
     ),
-    aboveCount > 0 ? h(Text, { dimColor: true }, `  ↑ ${aboveCount} more`) : null,
+    aboveCount > 0 ? h(Text, { color: theme.muted }, `  ↑ ${aboveCount} more`) : null,
     h(
       Box,
       { flexDirection: "column", marginTop: 1, width: innerWidth },
@@ -107,7 +115,7 @@ export function ChatEffortPicker({
         const idx = startIndex + offset;
         const active = idx === selected;
         const isCurrent = level === currentEffort;
-        const color = EFFORT_COLORS[level];
+        const color = getEffortColor(level);
         const symbol = EFFORT_SYMBOLS[level];
 
         if (narrow) {
@@ -117,14 +125,14 @@ export function ChatEffortPicker({
             h(
               Text,
               { wrap: "truncate-end" },
-              h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
+              h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
               h(Text, { bold: active, color }, `${symbol}  ${level}`),
-              isCurrent ? h(Text, { color: "cyan" }, " (current)") : null
+              isCurrent ? h(Text, { color: theme.accent }, " (current)") : null
             ),
             active
               ? h(
                   Text,
-                  { dimColor: true, wrap: "truncate-end" },
+                  { color: theme.muted, wrap: "truncate-end" },
                   `  ${EFFORT_DESCRIPTIONS[level]}`
                 )
               : null
@@ -146,9 +154,9 @@ export function ChatEffortPicker({
             h(
               Text,
               { wrap: "truncate-end" },
-              h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
+              h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
               h(Text, { bold: active, color }, `${symbol}  ${level}`),
-              isCurrent ? h(Text, { color: "cyan" }, " (current)") : null
+              isCurrent ? h(Text, { color: theme.accent }, " (current)") : null
             )
           ),
           h(
@@ -156,18 +164,18 @@ export function ChatEffortPicker({
             { flexShrink: 1 },
             h(
               Text,
-              { dimColor: true, wrap: "truncate-end" },
+              { color: theme.muted, wrap: "truncate-end" },
               EFFORT_DESCRIPTIONS[level]
             )
           )
         );
       })
     ),
-    belowCount > 0 ? h(Text, { dimColor: true }, `  ↓ ${belowCount} more`) : null,
+    belowCount > 0 ? h(Text, { color: theme.muted }, `  ↓ ${belowCount} more`) : null,
     h(
       Box,
       { marginTop: 1 },
-      h(Text, { dimColor: true }, "↑↓ navigate · ⏎ switch · Esc cancel")
+      h(Text, { color: theme.muted }, "↑↓ navigate · ⏎ switch · Esc cancel")
     )
   );
 }

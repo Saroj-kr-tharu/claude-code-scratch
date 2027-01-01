@@ -1,6 +1,7 @@
 import { createElement as h, type ReactElement } from "react";
 import { Box, Text } from "ink";
 import { SLASH_COMMANDS } from "../../config/constants.js";
+import { theme } from "../theme.js";
 
 export const MAX_VISIBLE_SLASH_COMMANDS = 5;
 
@@ -139,13 +140,12 @@ export function ChatSlashMenu({
           h(
             Text,
             { wrap: "truncate-end" },
-            h(Text, { color: active ? "cyan" : undefined }, pointer),
+            h(Text, { color: active ? theme.accent : theme.muted }, pointer),
             h(
               Text,
               {
                 bold: active,
-                color: active ? "cyan" : undefined,
-                dimColor: !active,
+                color: active ? theme.accent : theme.muted,
               },
               item.command
             )
@@ -160,21 +160,19 @@ export function ChatSlashMenu({
         h(
           Text,
           { wrap: "truncate-end" },
-          h(Text, { color: active ? "cyan" : undefined }, pointer),
+          h(Text, { color: active ? theme.accent : theme.muted }, pointer),
           h(
             Text,
             {
               bold: active,
-              color: active ? "cyan" : undefined,
-              dimColor: !active,
+              color: active ? theme.accent : theme.muted,
             },
             paddedCommand
           ),
           h(
             Text,
             {
-              color: active ? "white" : undefined,
-              dimColor: !active,
+              color: active ? theme.text : theme.muted,
             },
             item.description
           )

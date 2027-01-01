@@ -6,12 +6,18 @@ import {
   MODE_SYMBOLS,
 } from "../../config/constants.js";
 import type { CliMode } from "../../agent/modes.js";
+import { theme } from "../theme.js";
 
-const MODE_COLORS: Record<CliMode, "green" | "blue" | "yellow"> = {
-  agent: "green",
-  ask: "blue",
-  plan: "yellow",
-};
+function getModeColor(mode: CliMode): string {
+  switch (mode) {
+    case "agent":
+      return theme.success;
+    case "ask":
+      return theme.accent;
+    case "plan":
+      return theme.warning;
+  }
+}
 
 export type ChatModePickerProps = {
   modes?: readonly CliMode[];
@@ -74,7 +80,7 @@ export function ChatModePicker({
       flexDirection: "column",
       flexShrink: 0,
       borderStyle: "round",
-      borderColor: "cyan",
+      borderColor: theme.accent,
       paddingX: 1,
       marginX: 1,
       marginBottom: 1,
@@ -85,11 +91,11 @@ export function ChatModePicker({
       h(
         Text,
         null,
-        h(Text, { color: "cyan", bold: true }, "✳ Switch mode"),
-        h(Text, { dimColor: true }, `  (${modes.length} available)`)
+        h(Text, { color: theme.accent, bold: true }, "✳ Switch mode"),
+        h(Text, { color: theme.muted }, `  (${modes.length} available)`)
       )
     ),
-    aboveCount > 0 ? h(Text, { dimColor: true }, `  ↑ ${aboveCount} more`) : null,
+    aboveCount > 0 ? h(Text, { color: theme.muted }, `  ↑ ${aboveCount} more`) : null,
     h(
       Box,
       { flexDirection: "column", marginTop: 1, width: innerWidth },
@@ -97,7 +103,7 @@ export function ChatModePicker({
         const idx = startIndex + offset;
         const active = idx === selected;
         const isCurrent = mode === currentMode;
-        const color = MODE_COLORS[mode];
+        const color = getModeColor(mode);
         const symbol = MODE_SYMBOLS[mode];
 
         if (narrow) {
@@ -107,18 +113,18 @@ export function ChatModePicker({
             h(
               Text,
               { wrap: "truncate-end" },
-              h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
+              h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
               h(
                 Text,
                 { bold: active, color },
                 `${symbol}  ${mode}`
               ),
-              isCurrent ? h(Text, { color: "cyan" }, " (current)") : null
+              isCurrent ? h(Text, { color: theme.accent }, " (current)") : null
             ),
             active
               ? h(
                   Text,
-                  { dimColor: true, wrap: "truncate-end" },
+                  { color: theme.muted, wrap: "truncate-end" },
                   `  ${MODE_DESCRIPTIONS[mode]}`
                 )
               : null
@@ -140,13 +146,13 @@ export function ChatModePicker({
             h(
               Text,
               { wrap: "truncate-end" },
-              h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
+              h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
               h(
                 Text,
                 { bold: active, color },
                 `${symbol}  ${mode}`
               ),
-              isCurrent ? h(Text, { color: "cyan" }, " (current)") : null
+              isCurrent ? h(Text, { color: theme.accent }, " (current)") : null
             )
           ),
           h(
@@ -154,18 +160,18 @@ export function ChatModePicker({
             { flexShrink: 1 },
             h(
               Text,
-              { dimColor: true, wrap: "truncate-end" },
+              { color: theme.muted, wrap: "truncate-end" },
               MODE_DESCRIPTIONS[mode]
             )
           )
         );
       })
     ),
-    belowCount > 0 ? h(Text, { dimColor: true }, `  ↓ ${belowCount} more`) : null,
+    belowCount > 0 ? h(Text, { color: theme.muted }, `  ↓ ${belowCount} more`) : null,
     h(
       Box,
       { marginTop: 1 },
-      h(Text, { dimColor: true }, "↑↓ navigate · ⏎ switch · Esc cancel")
+      h(Text, { color: theme.muted }, "↑↓ navigate · ⏎ switch · Esc cancel")
     )
   );
 }

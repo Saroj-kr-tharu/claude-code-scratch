@@ -63,6 +63,14 @@ import {
   runChatInk,
   type ChatUiController,
 } from "../ui/ink/chat-screen.js";
+import {
+  getThemeName,
+  parseThemeName,
+  saveTheme,
+  setTheme,
+  THEME_LABELS,
+  THEME_NAMES,
+} from "../ui/theme.js";
 
 export type ChatOptions = {
   mode?: CliMode;
@@ -207,6 +215,7 @@ const ARG_SLASH_COMMANDS = [
   "/init",
   "/model",
   "/effort",
+  "/theme",
   "/undo",
   "/resume",
   "/mode",
@@ -232,6 +241,7 @@ async function handleSlashCommand(
     onMode: (modeArg?: string) => Promise<void>;
     onModel: (modelArg?: string) => Promise<void>;
     onEffort: (effortArg?: string) => Promise<void>;
+    onTheme: (themeArg?: string) => Promise<void>;
     onUndo: (undoArg?: string) => Promise<void>;
     onCost: () => void;
     onInit: (notes?: string) => Promise<void>;
@@ -297,6 +307,12 @@ async function handleSlashCommand(
     return { handled: true };
   }
 
+  if (trimmed === "/theme" || trimmed.startsWith("/theme ")) {
+    const themeArg = trimmed.slice("/theme".length).trim() || undefined;
+    await actions.onTheme(themeArg);
+    return { handled: true };
+  }
+
   if (trimmed === "/undo" || trimmed.startsWith("/undo ")) {
     const undoArg = trimmed.slice("/undo".length).trim() || undefined;
     await actions.onUndo(undoArg);
@@ -341,6 +357,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     mode: initialMode,
     model: BASE_OPTIONS.model,
     effort: BASE_OPTIONS.effort,
+    theme: getThemeName(),
     cwd,
     username: initialUsername,
   });
@@ -1168,6 +1185,65 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     }
   };
 
+  const handleTheme = async (themeArg?: string) => {
+    if (isTurnBusy()) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before switching themes.",
+      });
+      return;
+    }
+
+    const currentTheme = getThemeName();
+    let target;
+    if (themeArg) {
+      target = parseThemeName(themeArg);
+      if (!target) {
+        ui.appendEntry({
+          kind: "error",
+          text: `Unknown theme: "${themeArg}". Try: ${THEME_NAMES.join(", ")}`,
+        });
+        return;
+      }
+    } else {
+      target = await ui.requestThemeSelection(THEME_NAMES, currentTheme);
+    }
+
+    if (!target) {
+      setTheme(currentTheme);
+      ui.setTheme(currentTheme);
+      return;
+    }
+
+    if (target === currentTheme) {
+      setTheme(target);
+      ui.setTheme(target);
+      ui.appendEntry({
+        kind: "system",
+        text: `Already using ${THEME_LABELS[target]} theme.`,
+      });
+      return;
+    }
+
+    setTheme(target);
+    ui.setTheme(target);
+    ui.appendEntry({
+      kind: "system",
+      text: `Theme switched to ${THEME_LABELS[target]}`,
+    });
+
+    try {
+      await saveTheme(target);
+    } catch (error) {
+      if (!closing) {
+        ui.appendEntry({
+          kind: "error",
+          text: `Failed to save theme preference: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+  };
+
   const handleCost = () => {
     ui.appendEntry({
       kind: "system",
@@ -1639,6 +1715,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     if (ui.getState().effortPicker) {
       ui.resolveEffortSelection(null);
     }
+    if (ui.getState().themePicker) {
+      ui.resolveThemeSelection(null);
+    }
     if (ui.getState().loginPrompt) {
       ui.resolveLogin(null);
     }
@@ -1717,6 +1796,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
           }
           await handleEffort(effortArg);
         },
+        onTheme: handleTheme,
         onCost: handleCost,
         onUndo: handleUndo,
         onInit: async (notes) => {

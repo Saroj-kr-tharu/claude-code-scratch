@@ -5,6 +5,7 @@ import {
   validateApiKey,
   validateUsername,
 } from "../../config/credentials.js";
+import { theme } from "../theme.js";
 
 export type LoginCredentialsInput = {
   username: string;
@@ -104,7 +105,7 @@ export function ChatLoginPrompt({
       flexDirection: "column",
       flexShrink: 0,
       borderStyle: "round",
-      borderColor: "cyan",
+      borderColor: theme.accent,
       paddingX: 1,
       marginX: 1,
       marginBottom: 1,
@@ -115,38 +116,38 @@ export function ChatLoginPrompt({
       h(
         Text,
         { wrap: "truncate-end" },
-        h(Text, { color: "cyan", bold: true }, "✳ Login to CodeSathi"),
-        h(Text, { dimColor: true }, `  · saves securely to ${storageLabel}`)
+        h(Text, { color: theme.accent, bold: true }, "✳ Login to CodeSathi"),
+        h(Text, { color: theme.muted }, `  · saves securely to ${storageLabel}`)
       )
     ),
     h(
       Box,
       { flexDirection: "row", marginTop: 1 },
-      h(Text, { color: step === "username" ? "cyan" : "green" }, step === "username" ? "❯ " : "✔ "),
-      h(Text, { bold: step === "username" }, "Username: "),
+      h(Text, { color: step === "username" ? theme.accent : theme.success }, step === "username" ? "❯ " : "✔ "),
+      h(Text, { bold: step === "username", color: theme.text }, "Username: "),
       h(
         Text,
-        { color: step === "username" ? "white" : "gray" },
+        { color: step === "username" ? theme.text : theme.border },
         username || (step === "username" ? "" : "(none)")
       ),
-      step === "username" ? h(Text, { color: "cyan" }, "▌") : null
+      step === "username" ? h(Text, { color: theme.accent }, "▌") : null
     ),
     step === "apiKey"
       ? h(
           Box,
           { flexDirection: "row" },
-          h(Text, { color: "cyan" }, "❯ "),
-          h(Text, { bold: true }, "API key:  "),
-          h(Text, { color: "white" }, maskedKey),
-          h(Text, { color: "cyan" }, "▌")
+          h(Text, { color: theme.accent }, "❯ "),
+          h(Text, { bold: true, color: theme.text }, "API key:  "),
+          h(Text, { color: theme.text }, maskedKey),
+          h(Text, { color: theme.accent }, "▌")
         )
       : null,
     error
-      ? h(Box, { marginTop: 1 }, h(Text, { color: "red" }, `✗ ${error}`))
+      ? h(Box, { marginTop: 1 }, h(Text, { color: theme.error }, `✗ ${error}`))
       : null,
     h(
       Text,
-      { dimColor: true, wrap: "truncate-end" },
+      { color: theme.muted, wrap: "truncate-end" },
       step === "username"
         ? "Enter to continue · Esc to cancel"
         : "Paste or type key (hidden) · Enter to save · Esc to cancel"

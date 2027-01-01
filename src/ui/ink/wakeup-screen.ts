@@ -5,8 +5,7 @@ import type { EnvCheck } from "../../config/env.js";
 import { SCENE_HEIGHT, SCENE_WIDTH, XL_SCENE_WIDTH } from "../banner.js";
 import { Banner } from "./banner.js";
 import { CARDS_ROW_WIDTH, ModePicker } from "./mode-picker.js";
-
-const ACCENT = "#2DD4BF";
+import { theme } from "../theme.js";
 
 export type WakeUpScreenProps = {
   checks: EnvCheck[];
@@ -77,7 +76,13 @@ export function WakeUpScreen({
 
   return h(
     Box,
-    { flexDirection: "column", gap: sectionGap },
+    {
+      flexDirection: "column",
+      gap: sectionGap,
+      width: cols,
+      height: termRows,
+      backgroundColor: theme.bg,
+    },
     h(Banner, {
       columns: cols,
       rows: termRows,
@@ -90,37 +95,41 @@ export function WakeUpScreen({
       h(
         Text,
         null,
-        h(Text, { color: ACCENT }, "✳ "),
-        h(Text, { bold: true }, "Preflight")
+        h(Text, { color: theme.accent }, "✳ "),
+        h(Text, { bold: true, color: theme.text }, "Preflight")
       ),
       ...checks.map((check) =>
         h(
           Text,
           { key: check.label, wrap: "truncate-end" },
-          h(Text, { color: check.ok ? "green" : "red" }, `  ${check.ok ? "✔" : "✗"}  `),
+          h(Text, { color: check.ok ? theme.success : theme.error }, `  ${check.ok ? "✔" : "✗"}  `),
           h(
             Text,
-            { color: check.ok ? "white" : "red" },
+            { color: check.ok ? theme.text : theme.error },
             check.detail ? check.label.padEnd(labelColWidth) : check.label
           ),
-          check.detail ? h(Text, { dimColor: true }, check.detail) : null
+          check.detail ? h(Text, { color: theme.muted }, check.detail) : null
         )
       )
     ),
     showFullBanner
-      ? h(Text, { dimColor: true }, "─".repeat(dividerWidth))
+      ? h(Text, { color: theme.border }, "─".repeat(dividerWidth))
       : null,
     chosen
       ? h(
           Text,
           null,
-          h(Text, { color: "green" }, "✔ "),
-          h(Text, { bold: true }, "Selected mode: "),
+          h(Text, { color: theme.success }, "✔ "),
+          h(Text, { bold: true, color: theme.text }, "Selected mode: "),
           h(
             Text,
             {
               color:
-                chosen === "agent" ? "green" : chosen === "ask" ? "blue" : "yellow",
+                chosen === "agent"
+                  ? theme.success
+                  : chosen === "ask"
+                    ? theme.accent
+                    : theme.warning,
               bold: true,
             },
             chosen

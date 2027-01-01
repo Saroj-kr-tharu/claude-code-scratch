@@ -2,12 +2,18 @@ import { createElement as h, useState, type ReactElement } from "react";
 import { Box, Text, useInput } from "ink";
 import type { CliMode } from "../../agent/modes.js";
 import type { SavedSessionSummary } from "../../agent/session-store.js";
+import { theme } from "../theme.js";
 
-const MODE_COLORS: Record<CliMode, "green" | "blue" | "yellow"> = {
-  agent: "green",
-  ask: "blue",
-  plan: "yellow",
-};
+function getModeColor(mode: CliMode): string {
+  switch (mode) {
+    case "agent":
+      return theme.success;
+    case "ask":
+      return theme.accent;
+    case "plan":
+      return theme.warning;
+  }
+}
 
 export function formatRelativeTime(timestampMs: number, nowMs = Date.now()): string {
   const diffSec = Math.max(0, Math.floor((nowMs - timestampMs) / 1000));
@@ -85,7 +91,7 @@ export function ChatResumePicker({
       flexDirection: "column",
       flexShrink: 0,
       borderStyle: "round",
-      borderColor: "cyan",
+      borderColor: theme.accent,
       paddingX: 1,
       marginX: 1,
       marginBottom: 1,
@@ -96,16 +102,16 @@ export function ChatResumePicker({
       h(
         Text,
         null,
-        h(Text, { color: "cyan", bold: true }, "✳ Resume session"),
+        h(Text, { color: theme.accent, bold: true }, "✳ Resume session"),
         h(
           Text,
-          { dimColor: true },
+          { color: theme.muted },
           `  (${sessions.length} saved)`
         )
       )
     ),
     aboveCount > 0
-      ? h(Text, { dimColor: true }, `  ↑ ${aboveCount} more`)
+      ? h(Text, { color: theme.muted }, `  ↑ ${aboveCount} more`)
       : null,
     h(
       Box,
@@ -114,7 +120,7 @@ export function ChatResumePicker({
         const idx = startIndex + offset;
         const active = idx === selected;
         const isCurrent = currentSessionId === session.id;
-        const modeColor = MODE_COLORS[session.mode];
+        const modeColor = getModeColor(session.mode);
         const shortId = (session.sdkSessionId ?? session.id).slice(0, 8);
         const msgLabel = `${session.messageCount} ${session.messageCount === 1 ? "msg" : "msgs"}`;
         const relTime = formatRelativeTime(session.updatedAt);
@@ -126,9 +132,9 @@ export function ChatResumePicker({
             h(
               Text,
               { wrap: "truncate-end" },
-              h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
-              h(Text, { bold: active, color: active ? "white" : undefined }, session.title),
-              isCurrent ? h(Text, { color: "cyan" }, " (current)") : null
+              h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
+              h(Text, { bold: active, color: active ? theme.text : theme.muted }, session.title),
+              isCurrent ? h(Text, { color: theme.accent }, " (current)") : null
             ),
             active
               ? h(
@@ -136,7 +142,7 @@ export function ChatResumePicker({
                   { wrap: "truncate-end" },
                   "  ",
                   h(Text, { color: modeColor }, session.mode),
-                  h(Text, { dimColor: true }, ` · ${msgLabel} · ${relTime} · ${shortId}`)
+                  h(Text, { color: theme.muted }, ` · ${msgLabel} · ${relTime} · ${shortId}`)
                 )
               : null
           );
@@ -157,9 +163,9 @@ export function ChatResumePicker({
             h(
               Text,
               { wrap: "truncate-end" },
-              h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
-              h(Text, { bold: active, color: active ? "white" : undefined }, session.title),
-              isCurrent ? h(Text, { color: "cyan" }, " (current)") : null
+              h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
+              h(Text, { bold: active, color: active ? theme.text : theme.muted }, session.title),
+              isCurrent ? h(Text, { color: theme.accent }, " (current)") : null
             )
           ),
           h(
@@ -169,19 +175,19 @@ export function ChatResumePicker({
               Text,
               null,
               h(Text, { color: modeColor }, session.mode),
-              h(Text, { dimColor: true }, ` · ${msgLabel} · ${relTime} · ${shortId}`)
+              h(Text, { color: theme.muted }, ` · ${msgLabel} · ${relTime} · ${shortId}`)
             )
           )
         );
       })
     ),
     belowCount > 0
-      ? h(Text, { dimColor: true }, `  ↓ ${belowCount} more`)
+      ? h(Text, { color: theme.muted }, `  ↓ ${belowCount} more`)
       : null,
     h(
       Box,
       { marginTop: 1 },
-      h(Text, { dimColor: true }, "↑↓ navigate · ⏎ resume · Esc cancel")
+      h(Text, { color: theme.muted }, "↑↓ navigate · ⏎ resume · Esc cancel")
     )
   );
 }

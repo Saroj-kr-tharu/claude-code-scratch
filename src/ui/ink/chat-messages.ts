@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Box, measureElement, Text, type DOMElement } from "ink";
+import { theme } from "../theme.js";
 
 export type ToolEntryStatus = "streaming" | "running" | "done" | "error";
 
@@ -25,8 +26,6 @@ export type ChatEntry =
   | { id: string; kind: "system"; text: string }
   | { id: string; kind: "error"; text: string };
 
-const CODE_COLOR = "#89B4FA";
-
 function stripInlineMarkdown(text: string): string {
   return text
     .replace(/`([^`]+)`/g, "$1")
@@ -42,23 +41,23 @@ function renderInline(line: string, keyPrefix: string): ReactNode[] {
   return parts.filter(Boolean).map((part, i) => {
     const key = `${keyPrefix}-${i}`;
     if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
-      return h(Text, { key, color: CODE_COLOR }, part.slice(1, -1));
+      return h(Text, { key, color: theme.accent }, part.slice(1, -1));
     }
     if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
-      return h(Text, { key, bold: true, color: "white" }, part.slice(2, -2));
+      return h(Text, { key, bold: true, color: theme.text }, part.slice(2, -2));
     }
     const linkMatch = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
     if (linkMatch) {
       const label = linkMatch[1] ?? "";
       const url = linkMatch[2] ?? "";
       if (label === url) {
-        return h(Text, { key, color: CODE_COLOR, underline: true }, label);
+        return h(Text, { key, color: theme.accent, underline: true }, label);
       }
       return h(
         Text,
         { key },
-        h(Text, { color: CODE_COLOR, underline: true }, label),
-        h(Text, { dimColor: true }, ` (${url})`)
+        h(Text, { color: theme.accent, underline: true }, label),
+        h(Text, { color: theme.muted }, ` (${url})`)
       );
     }
     if (
@@ -67,9 +66,9 @@ function renderInline(line: string, keyPrefix: string): ReactNode[] {
       part.length >= 3 &&
       !part.startsWith("**")
     ) {
-      return h(Text, { key, italic: true }, part.slice(1, -1));
+      return h(Text, { key, italic: true, color: theme.text }, part.slice(1, -1));
     }
-    return h(Text, { key }, part);
+    return h(Text, { key, color: theme.text }, part);
   });
 }
 
@@ -291,18 +290,18 @@ function MarkdownTable({
         const pad = " ".repeat(Math.max(0, (colWidths[c] ?? 3) - text.length));
         return h(
           Text,
-          { key: `${rowKey}-${lineIdx}-c${c}`, bold: isHeader, color: isHeader ? "white" : undefined },
+          { key: `${rowKey}-${lineIdx}-c${c}`, bold: isHeader, color: theme.text },
           " " + text + pad + " "
         );
       });
 
       const interleaved: ReactNode[] = [
-        h(Text, { key: `${rowKey}-${lineIdx}-b0`, dimColor: true }, "│"),
+        h(Text, { key: `${rowKey}-${lineIdx}-b0`, color: theme.border }, "│"),
       ];
       cellsContent.forEach((cellEl, c) => {
         interleaved.push(cellEl);
         interleaved.push(
-          h(Text, { key: `${rowKey}-${lineIdx}-b${c + 1}`, dimColor: true }, "│")
+          h(Text, { key: `${rowKey}-${lineIdx}-b${c + 1}`, color: theme.border }, "│")
         );
       });
 
@@ -317,15 +316,15 @@ function MarkdownTable({
   return h(
     Box,
     { flexDirection: "column", flexShrink: 0, key: keyPrefix },
-    h(Text, { dimColor: true, wrap: "truncate-end" }, makeRule("┌", "┬", "┐")),
+    h(Text, { color: theme.border, wrap: "truncate-end" }, makeRule("┌", "┬", "┐")),
     ...renderRowLines(normHeaders, `${keyPrefix}-h`, true),
     normRows.length > 0
-      ? h(Text, { dimColor: true, wrap: "truncate-end" }, makeRule("├", "┼", "┤"))
+      ? h(Text, { color: theme.border, wrap: "truncate-end" }, makeRule("├", "┼", "┤"))
       : null,
     ...normRows.flatMap((row, rIdx) =>
       renderRowLines(row, `${keyPrefix}-r${rIdx}`, false)
     ),
-    h(Text, { dimColor: true, wrap: "truncate-end" }, makeRule("└", "┴", "┘"))
+    h(Text, { color: theme.border, wrap: "truncate-end" }, makeRule("└", "┴", "┘"))
   );
 }
 
@@ -340,7 +339,7 @@ function AssistantMessage({
 }): ReactElement {
   const blocks = parseMarkdownBlocks(text);
   const lastIdx = blocks.length - 1;
-  const cursor = streaming ? h(Text, { key: "cursor", color: "cyan" }, "▍") : null;
+  const cursor = streaming ? h(Text, { key: "cursor", color: theme.accent }, "▍") : null;
   const lastBlock = lastIdx >= 0 ? blocks[lastIdx] : null;
   const needsTrailingCursor =
     Boolean(cursor) &&
@@ -361,7 +360,7 @@ function AssistantMessage({
             { key, flexShrink: 0 },
             h(
               Text,
-              { bold: true, color: "white", wrap: "wrap" },
+              { bold: true, color: theme.text, wrap: "wrap" },
               ...renderInline(block.text, key),
               blockCursor
             )
@@ -377,12 +376,12 @@ function AssistantMessage({
               marginY: 0,
             },
             block.lang
-              ? h(Text, { dimColor: true, wrap: "truncate-end" }, block.lang)
+              ? h(Text, { color: theme.muted, wrap: "truncate-end" }, block.lang)
               : null,
             ...block.lines.map((line, lIdx) =>
               h(
                 Text,
-                { key: `${key}-l${lIdx}`, color: CODE_COLOR, wrap: "wrap" },
+                { key: `${key}-l${lIdx}`, color: theme.accent, wrap: "wrap" },
                 line || " ",
                 lIdx === block.lines.length - 1 ? blockCursor : null
               )
@@ -444,7 +443,7 @@ function ToolDetailSection({
     h(
       Box,
       { width: 4, flexShrink: 0 },
-      h(Text, { dimColor: true, color: label === "err" ? "red" : undefined }, labelText)
+      h(Text, { color: label === "err" ? theme.error : theme.muted }, labelText)
     ),
     h(
       Box,
@@ -474,12 +473,12 @@ function ToolEntryView({
 }): ReactElement {
   const statusMeta =
     entry.status === "streaming"
-      ? { glyph: "◌", color: "yellow", suffix: " (preparing…)" }
+      ? { glyph: "◌", color: theme.warning, suffix: " (preparing…)" }
       : entry.status === "running"
-        ? { glyph: "●", color: "yellow", suffix: " (running…)" }
+        ? { glyph: "●", color: theme.warning, suffix: " (running…)" }
         : entry.status === "error"
-          ? { glyph: "✗", color: "red", suffix: "" }
-          : { glyph: "✓", color: "green", suffix: "" };
+          ? { glyph: "✗", color: theme.error, suffix: "" }
+          : { glyph: "✓", color: theme.success, suffix: "" };
 
   return h(
     Box,
@@ -494,16 +493,16 @@ function ToolEntryView({
       Text,
       { wrap: "truncate-end" },
       h(Text, { color: statusMeta.color }, `${statusMeta.glyph} `),
-      h(Text, { bold: true, color: "white" }, entry.name),
+      h(Text, { bold: true, color: theme.text }, entry.name),
       statusMeta.suffix
-        ? h(Text, { dimColor: true }, statusMeta.suffix)
+        ? h(Text, { color: theme.muted }, statusMeta.suffix)
         : null
     ),
     entry.input
       ? h(ToolDetailSection, {
           label: "in",
           text: entry.input,
-          color: CODE_COLOR,
+          color: theme.accent,
           width: Math.max(10, contentWidth - 1),
         })
       : null,
@@ -511,8 +510,7 @@ function ToolEntryView({
       ? h(ToolDetailSection, {
           label: entry.status === "error" ? "err" : "out",
           text: entry.result || "(no output)",
-          color: entry.status === "error" ? "red" : undefined,
-          dimColor: entry.status !== "error",
+          color: entry.status === "error" ? theme.error : theme.muted,
           width: Math.max(10, contentWidth - 1),
         })
       : null
@@ -586,14 +584,14 @@ export function ChatMessages({
                 width: contentWidth,
                 flexShrink: 0,
                 borderStyle: "round",
-                borderColor: "gray",
+                borderColor: theme.border,
                 paddingX: 1,
                 marginBottom: 1,
               },
               h(
                 Text,
-                { wrap: "wrap" },
-                h(Text, { bold: true, color: "white" }, "❯ "),
+                { wrap: "wrap", color: theme.text },
+                h(Text, { bold: true, color: theme.accent }, "❯ "),
                 entry.text
               )
             );
@@ -614,13 +612,13 @@ export function ChatMessages({
             return h(
               Box,
               { key: entry.id, flexShrink: 0, marginBottom: 1, paddingLeft: 1 },
-              h(Text, { dimColor: true, wrap: "wrap" }, entry.text)
+              h(Text, { color: theme.muted, wrap: "wrap" }, entry.text)
             );
           case "error":
             return h(
               Box,
               { key: entry.id, flexShrink: 0, marginBottom: 1, paddingLeft: 1 },
-              h(Text, { color: "red", wrap: "wrap" }, entry.text)
+              h(Text, { color: theme.error, wrap: "wrap" }, entry.text)
             );
         }
       })
@@ -629,7 +627,7 @@ export function ChatMessages({
       ? h(
           Box,
           { position: "absolute", bottom: 0, left: pillLeft },
-          h(Text, { backgroundColor: "white", color: "#111111" }, pillLabel)
+          h(Text, { backgroundColor: theme.accent, color: theme.bg }, pillLabel)
         )
       : null
   );

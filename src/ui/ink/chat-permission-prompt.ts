@@ -5,6 +5,7 @@ import {
   truncateDiffLines,
   type DiffPreview,
 } from "../diff.js";
+import { theme } from "../theme.js";
 import type {
   PermissionPromptChoice,
   PermissionPromptRequest,
@@ -38,30 +39,30 @@ function DiffPreviewView({
       h(
         Box,
         { flexShrink: 1 },
-        h(Text, { color: "cyan", bold: true, wrap: "truncate-middle" }, diff.filePath)
+        h(Text, { color: theme.accent, bold: true, wrap: "truncate-middle" }, diff.filePath)
       ),
       h(
         Box,
         { flexShrink: 0 },
-        diff.isNewFile ? h(Text, { color: "cyan" }, "  new file") : null,
-        diff.added > 0 ? h(Text, { color: "green" }, `  +${diff.added}`) : null,
+        diff.isNewFile ? h(Text, { color: theme.accent }, "  new file") : null,
+        diff.added > 0 ? h(Text, { color: theme.success }, `  +${diff.added}`) : null,
         diff.removed > 0
-          ? h(Text, { color: "red" }, `${diff.added > 0 ? " " : "  "}-${diff.removed}`)
+          ? h(Text, { color: theme.error }, `${diff.added > 0 ? " " : "  "}-${diff.removed}`)
           : null
       )
     ),
     diff.note
-      ? h(Text, { dimColor: true, italic: true, wrap: "truncate-end" }, `(${diff.note})`)
+      ? h(Text, { color: theme.muted, italic: true, wrap: "truncate-end" }, `(${diff.note})`)
       : null,
     ...visible.map((line, idx) => {
       const key = `dl-${idx}`;
       if (line.kind === "hunk") {
-        return h(Text, { key, color: "cyan", wrap: "truncate-end" }, line.text);
+        return h(Text, { key, color: theme.accent, wrap: "truncate-end" }, line.text);
       }
       if (line.kind === "note" || line.kind === "truncated") {
         return h(
           Text,
-          { key, dimColor: true, italic: true, wrap: "truncate-end" },
+          { key, color: theme.muted, italic: true, wrap: "truncate-end" },
           line.text
         );
       }
@@ -80,28 +81,28 @@ function DiffPreviewView({
         return h(
           Text,
           { key, wrap: "truncate-end" },
-          gutter ? h(Text, { dimColor: true }, gutter) : null,
-          h(Text, { color: "red" }, `- ${line.text}`)
+          gutter ? h(Text, { color: theme.muted }, gutter) : null,
+          h(Text, { color: theme.error }, `- ${line.text}`)
         );
       }
       if (line.kind === "add") {
         return h(
           Text,
           { key, wrap: "truncate-end" },
-          gutter ? h(Text, { dimColor: true }, gutter) : null,
-          h(Text, { color: "green" }, `+ ${line.text}`)
+          gutter ? h(Text, { color: theme.muted }, gutter) : null,
+          h(Text, { color: theme.success }, `+ ${line.text}`)
         );
       }
       return h(
         Text,
-        { key, dimColor: true, wrap: "truncate-end" },
+        { key, color: theme.muted, wrap: "truncate-end" },
         `${gutter}  ${line.text}`
       );
     }),
     hiddenCount > 0
       ? h(
           Text,
-          { dimColor: true, italic: true },
+          { color: theme.muted, italic: true },
           `… (+${hiddenCount} more line${hiddenCount === 1 ? "" : "s"})`
         )
       : null
@@ -149,12 +150,12 @@ export function ChatPermissionPrompt({
       flexDirection: "column",
       flexShrink: 0,
       borderStyle: "round",
-      borderColor: "yellow",
+      borderColor: theme.warning,
       paddingX: 1,
       marginX: 1,
       marginBottom: 1,
     },
-    h(Text, { bold: true, color: "yellow" }, `⚠ Permission required: ${request.title}`),
+    h(Text, { bold: true, color: theme.warning }, `⚠ Permission required: ${request.title}`),
     request.diff
       ? h(DiffPreviewView, {
           diff: request.diff,
@@ -162,7 +163,7 @@ export function ChatPermissionPrompt({
           maxWidth: innerWidth,
         })
       : request.preview
-        ? h(Text, null, request.preview)
+        ? h(Text, { color: theme.text }, request.preview)
         : null,
     h(
       Box,
@@ -172,8 +173,8 @@ export function ChatPermissionPrompt({
         return h(
           Text,
           { key: opt.value },
-          h(Text, { color: active ? "cyan" : undefined }, active ? "❯ " : "  "),
-          h(Text, { bold: active }, opt.label)
+          h(Text, { color: active ? theme.accent : theme.muted }, active ? "❯ " : "  "),
+          h(Text, { bold: active, color: active ? theme.text : theme.muted }, opt.label)
         );
       })
     )

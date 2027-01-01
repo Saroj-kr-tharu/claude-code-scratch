@@ -1,9 +1,9 @@
 import { createElement as h, type ReactElement } from "react";
 import { Box, Text } from "ink";
 import { formatModelLabel } from "../../agent/models.js";
+import { theme } from "../theme.js";
 
 const MASCOT_COLOR = "#D77757";
-const USER_COLOR = "#2DD4BF";
 const MASCOT_LINES = [
   " ▲     ▲ ",
   " █▀███▀█ ",
@@ -48,24 +48,24 @@ export function ChatHeader({
       h(
         Text,
         { wrap: "truncate-end" },
-        h(Text, { bold: true, color: "white" }, appName),
+        h(Text, { bold: true, color: theme.text }, appName),
         " ",
-        h(Text, { dimColor: true }, version)
+        h(Text, { color: theme.muted }, version)
       ),
       h(
         Text,
-        { dimColor: true, wrap: "truncate-end" },
+        { color: theme.muted, wrap: "truncate-end" },
         `${formatModelLabel(model)} · ${billingLabel}`
       ),
-      h(Text, { dimColor: true, wrap: "truncate-end" }, cwd),
+      h(Text, { color: theme.muted, wrap: "truncate-end" }, cwd),
       trimmedUser
         ? h(
             Text,
             { wrap: "truncate-end" },
-            h(Text, { color: USER_COLOR, bold: true }, trimmedUser)
+            h(Text, { color: theme.accent, bold: true }, trimmedUser)
           )
         : isLoggedOut
-          ? h(Text, { color: "yellow", wrap: "truncate-end" }, "Not logged in · run /login")
+          ? h(Text, { color: theme.warning, wrap: "truncate-end" }, "Not logged in · run /login")
           : null
     )
   );

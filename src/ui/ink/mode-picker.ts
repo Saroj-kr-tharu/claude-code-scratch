@@ -8,14 +8,19 @@ import {
   MODE_SYMBOLS,
 } from "../../config/constants.js";
 import type { CliMode } from "../../agent/modes.js";
+import { theme } from "../theme.js";
 
-const MODE_COLORS: Record<CliMode, "green" | "blue" | "yellow"> = {
-  agent: "green",
-  ask: "blue",
-  plan: "yellow",
-};
+function getModeColor(mode: CliMode): string {
+  switch (mode) {
+    case "agent":
+      return theme.success;
+    case "ask":
+      return theme.accent;
+    case "plan":
+      return theme.warning;
+  }
+}
 
-const ACCENT = "#2DD4BF";
 const CARD_WIDTH = 34;
 const CARD_GAP = 2;
 export const CARDS_ROW_WIDTH = CARD_WIDTH * 3 + CARD_GAP * 2; // 106
@@ -36,7 +41,7 @@ export function ModePanels({
       Box,
       { flexDirection: "row", gap: CARD_GAP },
       ...CLI_MODES.map((mode) => {
-        const color = MODE_COLORS[mode];
+        const color = getModeColor(mode);
         const isSelected = mode === selectedMode;
         const symbol = MODE_SYMBOLS[mode];
         const [line1, line2] = MODE_CARD_LINES[mode];
@@ -46,7 +51,7 @@ export function ModePanels({
             key: mode,
             flexDirection: "column",
             borderStyle: "round",
-            borderColor: isSelected ? color : "gray",
+            borderColor: isSelected ? color : theme.border,
             paddingX: 1,
             width: CARD_WIDTH,
           },
@@ -56,8 +61,8 @@ export function ModePanels({
             `${symbol}  ${mode.toUpperCase()}`
           ),
           h(Text, null, " "),
-          h(Text, { color: isSelected ? "white" : undefined, dimColor: !isSelected, wrap: "truncate-end" }, line1),
-          h(Text, { color: isSelected ? "white" : undefined, dimColor: !isSelected, wrap: "truncate-end" }, line2)
+          h(Text, { color: isSelected ? theme.text : theme.muted, wrap: "truncate-end" }, line1),
+          h(Text, { color: isSelected ? theme.text : theme.muted, wrap: "truncate-end" }, line2)
         );
       })
     );
@@ -71,7 +76,7 @@ export function ModePanels({
       Box,
       { flexDirection: "row", gap },
       ...CLI_MODES.map((mode) => {
-        const color = MODE_COLORS[mode];
+        const color = getModeColor(mode);
         const isSelected = mode === selectedMode;
         const symbol = MODE_SYMBOLS[mode];
         const [line1, line2] = MODE_CARD_LINES[mode];
@@ -81,7 +86,7 @@ export function ModePanels({
             key: mode,
             flexDirection: "column",
             borderStyle: "round",
-            borderColor: isSelected ? color : "gray",
+            borderColor: isSelected ? color : theme.border,
             paddingX: 1,
             width,
           },
@@ -91,8 +96,8 @@ export function ModePanels({
             `${symbol}  ${mode.toUpperCase()}`
           ),
           h(Text, null, " "),
-          h(Text, { dimColor: !isSelected, wrap: "truncate-end" }, line1),
-          h(Text, { dimColor: !isSelected, wrap: "truncate-end" }, line2)
+          h(Text, { color: isSelected ? theme.text : theme.muted, wrap: "truncate-end" }, line1),
+          h(Text, { color: isSelected ? theme.text : theme.muted, wrap: "truncate-end" }, line2)
         );
       })
     );
@@ -103,7 +108,7 @@ export function ModePanels({
     Box,
     { flexDirection: "column" },
     ...CLI_MODES.map((mode) => {
-      const color = MODE_COLORS[mode];
+      const color = getModeColor(mode);
       const symbol = MODE_SYMBOLS[mode];
       return h(
         Box,
@@ -112,7 +117,7 @@ export function ModePanels({
         h(
           Box,
           { paddingLeft: 3 },
-          h(Text, { dimColor: true, wrap: "truncate-end" }, MODE_DESCRIPTIONS[mode])
+          h(Text, { color: theme.muted, wrap: "truncate-end" }, MODE_DESCRIPTIONS[mode])
         )
       );
     })
@@ -186,10 +191,10 @@ export function ModePicker({
             h(
               Text,
               null,
-              h(Text, { color: ACCENT }, "✳ "),
-              h(Text, { bold: true }, "Choose your mode")
+              h(Text, { color: theme.accent }, "✳ "),
+              h(Text, { bold: true, color: theme.text }, "Choose your mode")
             ),
-            h(Text, { dimColor: true }, "  Use ↑ ↓ to navigate · Enter to launch")
+            h(Text, { color: theme.muted }, "  Use ↑ ↓ to navigate · Enter to launch")
           ),
           h(ModePanels, { cols, selectedMode: activeMode })
         )
@@ -200,20 +205,20 @@ export function ModePicker({
       h(
         Text,
         null,
-        h(Text, { color: ACCENT }, "✳ "),
-        h(Text, { bold: true }, "Start session in")
+        h(Text, { color: theme.accent }, "✳ "),
+        h(Text, { bold: true, color: theme.text }, "Start session in")
       ),
       ...CLI_MODES.map((mode, index) => {
         const isSelected = index === selectedIndex;
-        const color = MODE_COLORS[mode];
+        const color = getModeColor(mode);
         const symbol = MODE_SYMBOLS[mode];
         return h(
           Text,
           { key: mode, wrap: "truncate-end" },
-          h(Text, { color: isSelected ? "cyan" : undefined }, isSelected ? "❯ " : "  "),
+          h(Text, { color: isSelected ? theme.accent : theme.muted }, isSelected ? "❯ " : "  "),
           h(Text, { color, bold: isSelected }, `${symbol}  ${mode.padEnd(MODE_COL_WIDTH)}`),
           "  ",
-          h(Text, { dimColor: !isSelected, color: isSelected ? "white" : undefined }, MODE_SHORT_LABELS[mode])
+          h(Text, { color: isSelected ? theme.text : theme.muted }, MODE_SHORT_LABELS[mode])
         );
       })
     ),
@@ -222,12 +227,12 @@ export function ModePicker({
       { flexDirection: "column" },
       h(
         Text,
-        { dimColor: true, wrap: "truncate-end" },
+        { color: theme.muted, wrap: "truncate-end" },
         `  ${MODE_DESCRIPTIONS[activeMode]}`
       ),
       h(
         Text,
-        { dimColor: true },
+        { color: theme.muted },
         "↑↓ navigate • ⏎ select"
       )
     )
