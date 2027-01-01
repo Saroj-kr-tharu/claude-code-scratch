@@ -5,6 +5,7 @@ import type {
   PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
 import chalk from "chalk";
+import { buildDiffPreview, formatDiffAnsi, type DiffPreview } from "../ui/diff.js";
 import { startSpinner, stopSpinner } from "../ui/spinner.js";
 import { PermissionPromptChoice, PermissionPromptHandler } from "../ui/ink/permission.js";
 import { matchDeleteCommand } from "./hooks.js";
@@ -34,7 +35,8 @@ function withPromptLock<T>(fn: () => Promise<T>): Promise<T> {
 
 function formatToolPreview(
   toolName: string,
-  input: Record<string, unknown>
+  input: Record<string, unknown>,
+  diff?: DiffPreview | null
 ): string {
   if (toolName === "Bash") {
     return chalk.yellow(`$ ${String(input.command ?? "")}`);
@@ -42,20 +44,8 @@ function formatToolPreview(
   if (toolName === "PowerShell") {
     return chalk.yellow(`PS> ${String(input.command ?? "")}`);
   }
-  if (toolName === "Edit") {
-    const file = String(input.file_path ?? "");
-    const oldStr = String(input.old_string ?? "").slice(0, 160);
-    const newStr = String(input.new_string ?? "").slice(0, 160);
-    return [
-      chalk.cyan(`File: ${file}`),
-      chalk.red(`- ${oldStr}`),
-      chalk.green(`+ ${newStr}`),
-    ].join("\n");
-  }
-  if (toolName === "Write") {
-    const file = String(input.file_path ?? "");
-    const preview = String(input.content ?? "").slice(0, 240);
-    return `${chalk.cyan(`File: ${file}`)}\n${chalk.dim(preview)}`;
+  if (diff) {
+    return formatDiffAnsi(diff, { maxLines: 40 });
   }
   return chalk.dim(JSON.stringify(input, null, 2).slice(0, 300));
 }
@@ -110,7 +100,8 @@ export function createPermissionHandler(
         isDeleteCmd
           ? options.decisionReason ?? `Confirm delete command (${toolName})?`
           : options.title ?? `Allow ${toolName}?`;
-      const preview = formatToolPreview(toolName, input);
+      const diff = buildDiffPreview(toolName, input) ?? undefined;
+      const preview = formatToolPreview(toolName, input, diff);
 
       let choice: PermissionPromptChoice;
       if (onPrompt) {
@@ -118,6 +109,7 @@ export function createPermissionHandler(
           toolName,
           title: header,
           preview,
+          diff,
           signal: options.signal,
         });
       } else {

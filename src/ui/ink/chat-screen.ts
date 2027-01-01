@@ -11,7 +11,7 @@ import type { CliMode } from "../../agent/modes.js";
 import type {
   PermissionPromptChoice,
   PermissionPromptRequest,
-} from "../../agent/permission.js";
+} from "./permission.js";
 import { ChatHeader } from "./chat-header.js";
 import { ChatMessages, type ChatEntry } from "./chat-messages.js";
 import { ChatPermissionPrompt } from "./chat-permission-prompt.js";
@@ -267,6 +267,8 @@ function ChatScreen({
     state.pendingPermission
       ? h(ChatPermissionPrompt, {
           request: state.pendingPermission,
+          cols,
+          rows: termRows,
           onResolve: controller.resolvePermission,
         })
       : null,
