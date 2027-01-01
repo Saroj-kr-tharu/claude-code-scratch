@@ -22,8 +22,6 @@ export async function wakeUp(): Promise<void> {
     return;
   }
 
-  await startChat({ mode });
-
   // Alternate screen restores the primary buffer on exit, so print the
   // settled summary once before handing off to chat.
   printBanner();
