@@ -1,25 +1,37 @@
 import type { Options, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
+import { PermissionPromptHandler } from "../ui/ink/permission.js";
+import { createPermissionHandler } from "./permission.js";
+import { createSafetyHooks } from "./hooks.js";
+// import {
+//   createPermissionHandler,
+//   type PermissionPromptHandler,
+// } from "./permission.js";
 
 export type CliMode = "agent" | "ask" | "plan";
 
 const READ_TOOLS = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"] as const;
-const AGENT_TOOLS = ["Read", "Edit", "Write", "Bash", "Glob", "Grep"] as const;
-const BLOCKED_WRITE_TOOLS = ["Edit", "Write", "Bash"] as const;
+const BLOCKED_WRITE_TOOLS = [
+  "Edit",
+  "MultiEdit",
+  "Write",
+  "NotebookEdit",
+  "Bash",
+  "PowerShell",
+] as const;
 
-
-
-const BASE_OPTIONS = {
+export const BASE_OPTIONS = {
   model: "haiku",
   maxTurns: 25,
   maxBudgetUsd: 2.0,
   effort: "medium" as const,
   settingSources: ["project"] as Options["settingSources"],
+  hooks: createSafetyHooks(),
 };
 
 export function cliModeToPermissionMode(mode: CliMode): PermissionMode {
   switch (mode) {
     case "agent":
-      return "acceptEdits";
+      return "default";
     case "ask":
       return "dontAsk";
     case "plan":
@@ -27,13 +39,16 @@ export function cliModeToPermissionMode(mode: CliMode): PermissionMode {
   }
 }
 
-export function buildModeOptions(mode: CliMode): Options {
+export function buildModeOptions(
+  mode: CliMode,
+  onPrompt?: PermissionPromptHandler
+): Options {
   switch (mode) {
     case "agent":
       return {
         ...BASE_OPTIONS,
-        permissionMode: "acceptEdits" satisfies PermissionMode,
-        allowedTools: [...AGENT_TOOLS],
+        permissionMode: "default" satisfies PermissionMode,
+        canUseTool: createPermissionHandler(onPrompt),
       };
     case "ask":
       return {

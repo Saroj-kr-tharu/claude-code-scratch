@@ -1,160 +1,201 @@
-import { input } from "@inquirer/prompts";
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import { createSession } from "../agent/create-session.js";
-import { handleMessage } from "../agent/message-handler.js";
+import { parseSdkMessage } from "../agent/message-handler.js";
+import { CLI_MODES, SLASH_COMMANDS } from "../config/constants.js";
 import {
+  BASE_OPTIONS,
   cliModeToPermissionMode,
   parseCliMode,
   type CliMode,
 } from "../agent/modes.js";
-import { SLASH_COMMANDS } from "../config/constants.js";
-import { fmt } from "../ui/format.js";
-import { startSpinner, stopSpinner } from "../ui/spinner.js";
+import {
+  createChatController,
+  runChatInk,
+  type ChatUiController,
+} from "../ui/ink/chat-screen.js";
 
 export type ChatOptions = {
   mode?: CliMode;
   verbose?: boolean;
 };
 
-function printSlashHelp(): void {
-  console.log(fmt.label("\nSlash commands:"));
-  for (const { command, description } of SLASH_COMMANDS) {
-    console.log(fmt.dim(`  ${command.padEnd(22)} ${description}`));
-  }
-  console.log();
+function formatDoneTime(date: Date): string {
+  return date.toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 async function handleSlashCommand(
   line: string,
   session: { query: Query; mode: CliMode },
+  ui: ChatUiController,
   verbose: boolean
-): Promise<{ handled: boolean; newMode?: CliMode }> {
+): Promise<{ handled: boolean; exit?: boolean }> {
   const trimmed = line.trim();
 
   if (trimmed === "/help") {
-    printSlashHelp();
+    const lines = SLASH_COMMANDS.map(
+      ({ command, description }) => `  ${command.padEnd(22)} ${description}`
+    );
+    ui.appendEntry({ kind: "system", text: `Slash commands:\n${lines.join("\n")}` });
     return { handled: true };
   }
 
   if (trimmed === "/exit") {
-    return { handled: true };
+    return { handled: true, exit: true };
   }
 
   if (trimmed === "/context") {
     try {
       const usage = await session.query.getContextUsage();
-      console.log(fmt.system(JSON.stringify(usage, null, 2)));
+      ui.appendEntry({ kind: "system", text: JSON.stringify(usage, null, 2) });
     } catch {
-      console.log(fmt.error("Context usage not available for this session."));
+      ui.appendEntry({
+        kind: "error",
+        text: "Context usage not available for this session.",
+      });
     }
     return { handled: true };
   }
 
   if (trimmed.startsWith("/mode")) {
-    const parts = trimmed.split(/\s+/);
-    const modeArg = parts[1];
+    const modeArg = trimmed.split(/\s+/)[1];
     if (!modeArg) {
-      console.log(fmt.error("Usage: /mode agent|ask|plan"));
+      ui.appendEntry({ kind: "error", text: "Usage: /mode agent|ask|plan" });
       return { handled: true };
     }
-
     const newMode = parseCliMode(modeArg);
     if (!newMode) {
-      console.log(fmt.error(`Unknown mode: ${modeArg}`));
+      ui.appendEntry({ kind: "error", text: `Unknown mode: ${modeArg}` });
       return { handled: true };
     }
-
     await session.query.setPermissionMode(cliModeToPermissionMode(newMode));
     session.mode = newMode;
-    console.log(fmt.mode(`Mode switched to ${newMode}`));
-    if (verbose) {
-      console.log(fmt.dim(`permissionMode → ${cliModeToPermissionMode(newMode)}`));
-    }
-    return { handled: true, newMode };
+    ui.setMode(newMode);
+    ui.appendEntry({
+      kind: "system",
+      text: verbose
+        ? `Mode switched to ${newMode} (${cliModeToPermissionMode(newMode)})`
+        : `Mode switched to ${newMode}`,
+    });
+    return { handled: true };
   }
 
   return { handled: false };
 }
 
-function createTurnGate() {
-  let pending: Promise<void> | null = null;
-  let resolvePending: (() => void) | null = null;
-
-  return {
-    begin(): void {
-      if (pending) return;
-      pending = new Promise<void>((resolve) => {
-        resolvePending = resolve;
-      });
-    },
-    finish(): void {
-      resolvePending?.();
-      resolvePending = null;
-      pending = null;
-    },
-    async wait(): Promise<void> {
-      if (pending) await pending;
-    },
-  };
-}
-
 export async function startChat(options: ChatOptions = {}): Promise<void> {
   const { mode: initialMode = "agent", verbose = false } = options;
-  const session = createSession(initialMode);
-  const turnGate = createTurnGate();
 
-  console.log(fmt.mode(`Chat started in ${initialMode} mode`));
-  console.log(fmt.dim("Type /help for commands, /exit to quit.\n"));
-  printSlashHelp();
+  const ui = createChatController({
+    mode: initialMode,
+    model: BASE_OPTIONS.model,
+    effort: BASE_OPTIONS.effort,
+  });
+
+  const session = createSession(initialMode, (req) => ui.requestPermission(req));
+
+  let turnStartedAt: number | null = null;
+  let turnToolCount = 0;
 
   const processing = (async () => {
     try {
       for await (const message of session.query) {
-        handleMessage(message, { verbose });
-        if (message.type === "result") {
-          stopSpinner();
-          turnGate.finish();
+        if (verbose) {
+          ui.appendEntry({ kind: "system", text: `[${message.type}]` });
+        }
+
+        const event = parseSdkMessage(message);
+        if (!event) continue;
+
+        switch (event.type) {
+          case "init":
+            ui.setModel(event.model);
+            break;
+          case "compact":
+            ui.appendEntry({
+              kind: "system",
+              text: "Context compacted — older history summarized.",
+            });
+            break;
+          case "assistant":
+            if (event.tools.length > 0) {
+              turnToolCount += event.tools.length;
+              ui.appendEntry({
+                kind: "tool",
+                text: `Ran ${event.tools.length} tool${event.tools.length === 1 ? "" : "s"} (${event.tools.join(", ")})`,
+              });
+            }
+            if (event.text) {
+              ui.appendEntry({ kind: "assistant", text: event.text });
+            }
+            break;
+          case "result": {
+            const elapsedSec =
+              turnStartedAt !== null
+                ? Math.max(0, Math.round((Date.now() - turnStartedAt) / 1000))
+                : 0;
+            const summary = `Worked for ${elapsedSec}s · done ${formatDoneTime(new Date())} |  ${event.numTurns} turns  |  $${event.costUsd.toFixed(4)}`;
+            if (!event.ok) {
+              ui.appendEntry({ kind: "error", text: `Stopped: ${event.subtype}` });
+            }
+            turnStartedAt = null;
+            turnToolCount = 0;
+            ui.finishTurn(summary);
+            break;
+          }
+          case "tool_result":
+            if (verbose) {
+              ui.appendEntry({ kind: "tool", text: `← ${event.preview}` });
+            }
+            break;
         }
       }
     } catch (error) {
-      stopSpinner();
-      turnGate.finish();
-      console.error(
-        fmt.error(`Session error: ${error instanceof Error ? error.message : error}`)
-      );
+      ui.finishTurn();
+      ui.appendEntry({
+        kind: "error",
+        text: `Session error: ${error instanceof Error ? error.message : String(error)}`,
+      });
     }
   })();
 
-  let running = true;
+  const shutdown = () => {
+    session.inputQueue.close();
+    session.query.close();
+  };
 
-  while (running) {
-    await turnGate.wait();
-    stopSpinner();
+  await runChatInk({
+    controller: ui,
+    onSubmit: async (line) => {
+      ui.appendEntry({ kind: "user", text: line });
 
-    const line = await input({ message: fmt.label("You:") });
-    const trimmed = line.trim();
+      const slash = await handleSlashCommand(line, session, ui, verbose);
+      if (slash.handled) {
+        if (slash.exit) {
+          shutdown();
+          ui.exit();
+        }
+        return;
+      }
 
-    if (!trimmed) continue;
+      if (turnStartedAt !== null) return;
+      turnStartedAt = Date.now();
+      turnToolCount = 0;
+      ui.startTurn();
+      session.inputQueue.push(line);
+    },
+    onCycleMode: async () => {
+      const idx = CLI_MODES.indexOf(session.mode);
+      const nextMode = CLI_MODES[(idx + 1) % CLI_MODES.length] ?? "agent";
+      await session.query.setPermissionMode(cliModeToPermissionMode(nextMode));
+      session.mode = nextMode;
+      ui.setMode(nextMode);
+    },
+    onExit: shutdown,
+  });
 
-    if (trimmed === "/exit") {
-      running = false;
-      break;
-    }
-
-    const slash = await handleSlashCommand(trimmed, session, verbose);
-    if (slash.handled) {
-      if (slash.newMode) session.mode = slash.newMode;
-      continue;
-    }
-
-    turnGate.begin();
-    startSpinner("Agent working…");
-    session.inputQueue.push(trimmed);
-  }
-
-  session.inputQueue.close();
-  session.query.close();
+  shutdown();
   await processing;
-  stopSpinner();
-  console.log(fmt.dim("Session ended."));
 }

@@ -20,16 +20,9 @@ function parseMode(value: string): CliMode {
 export function createCli() {
 
     const program = new Command()
-        .name("claude-cli")
+        .name("CodeSathi")
         .version("1.0.0")
         .description("Learn the Claude Agent SDK through CLI")
-
-
-    program.command("hello")
-        .description("Print a greeting")
-        .action(() => {
-            console.log("Hello World muji f");
-        });
 
     program.command("banner")
         .description("Show the banner")
@@ -37,11 +30,7 @@ export function createCli() {
             printBanner();
         });
 
-    program.command("bye")
-        .description("Say goodbye to the world")
-        .action(() => {
-            console.log("Goodbye World");
-        });
+    
 
     program.command("talk")
         .description("Send one shot prompt to the agent")
@@ -51,7 +40,7 @@ export function createCli() {
             await runQuery(prompt, { verbose: opts.verbose });
         })
 
-        program
+    program
         .command("wakeup")
         .description("Banner, preflight, mode picker, then chat")
         .action(async () => {

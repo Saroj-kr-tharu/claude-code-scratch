@@ -24,6 +24,7 @@
   "type": "module",
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "tsx": "^4.23.16",
     "typecript": "0.0.1-security"
   },
@@ -37,6 +38,8 @@
     "dotenv": "^18.0.10",
     "execa": "^10.2.1",
     "figlet": "^1.13.2",
-    "ora": "^10.0.0"
+    "ink": "^8.0.0",
+    "ora": "^10.0.0",
+    "react": "^19.3.1"
   }
 }

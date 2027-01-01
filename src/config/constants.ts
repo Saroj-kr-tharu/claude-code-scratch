@@ -8,6 +8,24 @@ export const MODE_DESCRIPTIONS: Record<CliMode, string> = {
     plan: "Explore and propose a plan — no file edits applied",
 };
 
+export const MODE_CARD_LINES: Record<CliMode, readonly [string, string]> = {
+    agent: ["Read, edit, and run commands —", "full agent loop with tools"],
+    ask: ["Read-only exploration —", "answers without changing files"],
+    plan: ["Explore and propose a plan —", "no file edits applied"],
+};
+
+export const MODE_SHORT_LABELS: Record<CliMode, string> = {
+    agent: "full tool loop",
+    ask: "read-only",
+    plan: "propose a plan",
+};
+
+export const MODE_SYMBOLS: Record<CliMode, string> = {
+    agent: "◆",
+    ask: "◇",
+    plan: "◈",
+};
+
 export const SLASH_COMMANDS = [
     { command: "/mode agent|ask|plan", description: "Switch permission mode mid-session" },
     { command: "/help", description: "Show slash commands" },

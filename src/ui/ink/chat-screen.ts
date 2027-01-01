@@ -1,0 +1,297 @@
+import {
+  createElement as h,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
+import { Box, render, useApp, useInput, useWindowSize } from "ink";
+import type { CliMode } from "../../agent/modes.js";
+import type {
+  PermissionPromptChoice,
+  PermissionPromptRequest,
+} from "../../agent/permission.js";
+import { ChatHeader } from "./chat-header.js";
+import { ChatMessages, type ChatEntry } from "./chat-messages.js";
+import { ChatPermissionPrompt } from "./chat-permission-prompt.js";
+import { ChatPrompt } from "./chat-prompt.js";
+
+const WHEEL_SCROLL_LINES = 3;
+// DECSET 1007 (alternate scroll mode): keeps native mouse selection & copy
+// working without holding Shift, while translating wheel scrolls in the
+// alternate screen into Up/Down arrow keys.
+const ENABLE_ALTERNATE_SCROLL = "\x1b[?1007h";
+const DISABLE_ALTERNATE_SCROLL = "\x1b[?1007l";
+
+export type ChatUiState = {
+  entries: ChatEntry[];
+  mode: CliMode;
+  model: string;
+  effort: string;
+  cwd: string;
+  isRunning: boolean;
+  turnStartedAt: number | null;
+  lastTurnSummary: string | null;
+  pendingPermission: PermissionPromptRequest | null;
+};
+
+export type ChatUiController = {
+  getState: () => ChatUiState;
+  subscribe: (listener: (state: ChatUiState) => void) => () => void;
+  setState: (updater: (prev: ChatUiState) => ChatUiState) => void;
+  appendEntry: (entry: Omit<ChatEntry, "id">) => void;
+  setMode: (mode: CliMode) => void;
+  setModel: (model: string) => void;
+  startTurn: () => void;
+  finishTurn: (summary?: string) => void;
+  requestPermission: (
+    request: PermissionPromptRequest
+  ) => Promise<PermissionPromptChoice>;
+  resolvePermission: (choice: PermissionPromptChoice) => void;
+  exit: () => void;
+};
+
+export function createChatController(initial: {
+  mode: CliMode;
+  model: string;
+  effort: string;
+  cwd?: string;
+}): ChatUiController {
+  let nextId = 1;
+  let state: ChatUiState = {
+    entries: [],
+    mode: initial.mode,
+    model: initial.model,
+    effort: initial.effort,
+    cwd: initial.cwd ?? process.cwd(),
+    isRunning: false,
+    turnStartedAt: null,
+    lastTurnSummary: null,
+    pendingPermission: null,
+  };
+
+  const listeners = new Set<(next: ChatUiState) => void>();
+  let permissionResolver: ((choice: PermissionPromptChoice) => void) | null = null;
+  let exitHandler: (() => void) | null = null;
+
+  const emit = () => {
+    for (const listener of listeners) listener(state);
+  };
+
+  const setState = (updater: (prev: ChatUiState) => ChatUiState) => {
+    state = updater(state);
+    emit();
+  };
+
+  return {
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setState,
+    appendEntry: (entry) => {
+      const id = String(nextId++);
+      setState((prev) => ({
+        ...prev,
+        entries: [...prev.entries, { ...entry, id } as ChatEntry],
+      }));
+    },
+    setMode: (mode) => setState((prev) => ({ ...prev, mode })),
+    setModel: (model) => setState((prev) => ({ ...prev, model })),
+    startTurn: () =>
+      setState((prev) => ({
+        ...prev,
+        isRunning: true,
+        turnStartedAt: Date.now(),
+      })),
+    finishTurn: (summary) =>
+      setState((prev) => ({
+        ...prev,
+        isRunning: false,
+        turnStartedAt: null,
+        lastTurnSummary: summary ?? prev.lastTurnSummary,
+      })),
+    requestPermission: (request) =>
+      new Promise<PermissionPromptChoice>((resolve) => {
+        permissionResolver = resolve;
+        setState((prev) => ({ ...prev, pendingPermission: request }));
+      }),
+    resolvePermission: (choice) => {
+      const resolve = permissionResolver;
+      permissionResolver = null;
+      setState((prev) => ({ ...prev, pendingPermission: null }));
+      resolve?.(choice);
+    },
+    exit: () => {
+      exitHandler?.();
+    },
+    // Internal hook used by ChatScreen
+    ...({
+      _setExitHandler: (fn: () => void) => {
+        exitHandler = fn;
+      },
+    } as Record<string, unknown>),
+  };
+}
+
+type ChatScreenProps = {
+  controller: ChatUiController;
+  onSubmit: (line: string) => void;
+  onCycleMode: () => void;
+  onExit: () => void;
+};
+
+function ChatScreen({
+  controller,
+  onSubmit,
+  onCycleMode,
+  onExit,
+}: ChatScreenProps): ReactElement {
+  const { columns, rows } = useWindowSize();
+  const cols = columns || 80;
+  const termRows = rows || 24;
+  const { exit } = useApp();
+
+  const [state, setState] = useState<ChatUiState>(() => controller.getState());
+  const [draft, setDraft] = useState("");
+  const [scrollFromBottom, setScrollFromBottom] = useState(0);
+  const maxScrollRef = useRef(0);
+
+  useEffect(() => {
+    const ctrl = controller as ChatUiController & {
+      _setExitHandler?: (fn: () => void) => void;
+    };
+    ctrl._setExitHandler?.(() => exit());
+    return controller.subscribe(setState);
+  }, [controller, exit]);
+
+  useEffect(() => {
+    if (!process.stdout.isTTY || !process.stdin.isTTY) return;
+    process.stdout.write(ENABLE_ALTERNATE_SCROLL);
+    const disable = () => {
+      try {
+        process.stdout.write(DISABLE_ALTERNATE_SCROLL);
+      } catch {
+        // Ignore write errors during teardown
+      }
+    };
+    process.once("exit", disable);
+    return () => {
+      process.removeListener("exit", disable);
+      disable();
+    };
+  }, []);
+
+  const handleMaxScrollChange = useCallback((max: number) => {
+    maxScrollRef.current = max;
+    setScrollFromBottom((prev) => Math.min(prev, max));
+  }, []);
+
+  useInput((input, key) => {
+    if (key.ctrl && input === "c") {
+      if (state.pendingPermission) {
+        controller.resolvePermission("deny");
+        return;
+      }
+      onExit();
+      exit();
+      return;
+    }
+
+    if (!state.pendingPermission && key.upArrow) {
+      setScrollFromBottom((prev) =>
+        Math.min(maxScrollRef.current, prev + WHEEL_SCROLL_LINES)
+      );
+      return;
+    }
+
+    if (!state.pendingPermission && key.downArrow) {
+      setScrollFromBottom((prev) => Math.max(0, prev - WHEEL_SCROLL_LINES));
+      return;
+    }
+
+    if (key.pageUp) {
+      const step = Math.max(3, Math.floor(termRows / 2));
+      setScrollFromBottom((prev) => Math.min(maxScrollRef.current, prev + step));
+      return;
+    }
+
+    if (key.pageDown) {
+      const step = Math.max(3, Math.floor(termRows / 2));
+      setScrollFromBottom((prev) => Math.max(0, prev - step));
+      return;
+    }
+
+    if (key.ctrl && key.end) {
+      setScrollFromBottom(0);
+    }
+  });
+
+  const handleSubmit = useCallback(
+    (line: string) => {
+      setScrollFromBottom(0);
+      onSubmit(line);
+    },
+    [onSubmit]
+  );
+
+  return h(
+    Box,
+    { width: cols, height: termRows, flexDirection: "column" },
+    h(ChatHeader, { model: state.model, cwd: state.cwd }),
+    h(ChatMessages, {
+      entries: state.entries,
+      cols,
+      rows: termRows,
+      scrollFromBottom,
+      onMaxScrollChange: handleMaxScrollChange,
+    }),
+    state.pendingPermission
+      ? h(ChatPermissionPrompt, {
+          request: state.pendingPermission,
+          onResolve: controller.resolvePermission,
+        })
+      : null,
+    h(ChatPrompt, {
+      cols,
+      draft,
+      mode: state.mode,
+      effort: state.effort,
+      isRunning: state.isRunning,
+      turnStartedAt: state.turnStartedAt,
+      lastTurnSummary: state.lastTurnSummary,
+      disabled: state.pendingPermission !== null,
+      onChange: setDraft,
+      onSubmit: handleSubmit,
+      onCycleMode,
+    })
+  );
+}
+
+export async function runChatInk(params: {
+  controller: ChatUiController;
+  onSubmit: (line: string) => void;
+  onCycleMode: () => void;
+  onExit: () => void;
+}): Promise<void> {
+  try {
+    const instance = render(h(ChatScreen, params), {
+      alternateScreen: true,
+      exitOnCtrlC: false,
+    });
+
+    await instance.waitUntilExit();
+  } finally {
+    if (process.stdout.isTTY) {
+      try {
+        process.stdout.write(DISABLE_ALTERNATE_SCROLL);
+      } catch {
+        // Ignore write errors during shutdown
+      }
+    }
+  }
+}

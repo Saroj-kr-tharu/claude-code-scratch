@@ -13,15 +13,32 @@ export function requireApiKey(): string {
 }
 
 
-export async function checkEnvironment(): Promise<void> {
+export type EnvCheck = {
+  ok: boolean;
+  label: string;
+  detail?: string;
+};
+
+export async function getEnvironmentChecks(): Promise<EnvCheck[]> {
   const { stdout } = await execa("node", ["-v"]);
-  const major = parseInt(stdout.trim().replace(/^v/, "").split(".")[0] ?? "0", 10);
+  const version = stdout.trim();
+  const major = parseInt(version.replace(/^v/, "").split(".")[0] ?? "0", 10);
 
   if (major < 18) {
-    throw new Error(`Node.js 18+ required (found ${stdout.trim()})`);
+    throw new Error(`Node.js 18+ required (found ${version})`);
   }
 
   requireApiKey();
-  console.log(chalk.green("✓ Node.js is >= 18"));
-  console.log(chalk.green("✓ ANTHROPIC_API_KEY is set"));
+  return [
+    { ok: true, label: "Node.js", detail: `${version}  (>= 18 required)` },
+    { ok: true, label: "ANTHROPIC_API_KEY", detail: "detected in environment" },
+  ];
+}
+
+export async function checkEnvironment(): Promise<void> {
+  const checks = await getEnvironmentChecks();
+  for (const check of checks) {
+    const suffix = check.detail ? `  ${chalk.dim(check.detail)}` : "";
+    console.log(`${chalk.green(`✓ ${check.label}`)}${suffix}`);
+  }
 }
