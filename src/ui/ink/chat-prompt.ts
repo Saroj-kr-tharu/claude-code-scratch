@@ -102,7 +102,7 @@ export type ChatPromptProps = {
   slashWindowStart?: number;
   onSlashMove?: (delta: -1 | 1) => void;
   onSlashComplete?: () => void;
-  onSlashAccept?: () => void;
+  onSlashAccept?: () => string | void;
   onSlashDismiss?: () => void;
 };
 
@@ -191,6 +191,15 @@ export function ChatPrompt({
     applyDraft(next, currentCursor + text.length);
   };
 
+  const submitValue = (value: string) => {
+    setHistory((prev) => (prev[prev.length - 1] === value ? prev : [...prev, value]));
+    setHistoryIndex(-1);
+    savedDraftRef.current = "";
+    setVisibleLineStart(0);
+    applyDraft("", 0);
+    onSubmit(value);
+  };
+
   useEffect(() => {
     if (!isRunning || turnStartedAt === null) {
       setElapsedSec(0);
@@ -244,7 +253,10 @@ export function ChatPrompt({
           return;
         }
         if (key.return) {
-          onSlashAccept?.();
+          const accepted = onSlashAccept?.();
+          if (accepted) {
+            submitValue(accepted);
+          }
           return;
         }
       }
@@ -267,12 +279,7 @@ export function ChatPrompt({
         }
         const value = currentDraft.trim();
         if (!value) return;
-        setHistory((prev) => (prev[prev.length - 1] === value ? prev : [...prev, value]));
-        setHistoryIndex(-1);
-        savedDraftRef.current = "";
-        setVisibleLineStart(0);
-        applyDraft("", 0);
-        onSubmit(value);
+        submitValue(value);
         return;
       }
 
@@ -315,6 +322,7 @@ export function ChatPrompt({
         const recalled = history[nextIdx] ?? "";
         setHistoryIndex(nextIdx);
         applyDraft(recalled, recalled.length);
+        onSlashDismiss?.();
         return;
       }
 
@@ -331,6 +339,7 @@ export function ChatPrompt({
           const recalled = history[nextIdx] ?? "";
           setHistoryIndex(nextIdx);
           applyDraft(recalled, recalled.length);
+          onSlashDismiss?.();
           return;
         }
         const restored = savedDraftRef.current;

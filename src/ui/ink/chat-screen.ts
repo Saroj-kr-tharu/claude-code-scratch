@@ -601,24 +601,19 @@ function ChatScreen({
     setSlashWindowStart(0);
   }, [slashMatches, safeSlashSelected]);
 
-  const handleSlashAccept = useCallback(() => {
+  const handleSlashAccept = useCallback((): string | undefined => {
     const selected = slashMatches[safeSlashSelected];
-    if (!selected) return;
+    if (!selected) return undefined;
     const base = getSlashCommandBase(selected.command);
     if (commandRequiresArg(selected.command)) {
       setDraft(`${base} `);
       setSlashDismissed(false);
       setSlashSelected(0);
       setSlashWindowStart(0);
-      return;
+      return undefined;
     }
-    setDraft("");
-    setSlashDismissed(false);
-    setSlashSelected(0);
-    setSlashWindowStart(0);
-    setScrollFromBottom(0);
-    onSubmit(base);
-  }, [slashMatches, safeSlashSelected, onSubmit]);
+    return base;
+  }, [slashMatches, safeSlashSelected]);
 
   const handleSlashDismiss = useCallback(() => {
     setSlashDismissed(true);

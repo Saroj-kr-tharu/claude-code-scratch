@@ -293,7 +293,6 @@ async function handleSlashCommand(
 export async function startChat(options: ChatOptions = {}): Promise<void> {
   const { mode: initialMode = "agent", verbose = false } = options;
   const cwd = process.cwd();
-  const canWriteFiles = initialMode === "agent";
   const initialUsername =
     options.username !== undefined ? options.username : readUsernameSync();
 
@@ -792,7 +791,34 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     processing = processSession(session, nextGen);
   };
 
+  const switchMode = (nextMode: CliMode) => {
+    const previousSession = session;
+    sessionGeneration += 1;
+    const nextGen = sessionGeneration;
+
+    closeAgentSession(previousSession);
+    currentSession.mode = nextMode;
+    session = createSession(
+      nextMode,
+      onPrompt,
+      currentSession.sdkSessionId ?? undefined,
+      activeModel,
+      undoStore,
+      activeEffort
+    );
+    ui.setMode(nextMode);
+    processing = processSession(session, nextGen);
+  };
+
   const handleMode = async (modeArg?: string) => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before switching modes.",
+      });
+      return;
+    }
+
     const selectedMode = modeArg
       ? parseCliMode(modeArg)
       : await ui.requestModeSelection(CLI_MODES, session.mode);
@@ -814,9 +840,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       return;
     }
 
-    await session.query.setPermissionMode(cliModeToPermissionMode(selectedMode));
-    session.mode = selectedMode;
-    ui.setMode(selectedMode);
+    switchMode(selectedMode);
     ui.appendEntry({
       kind: "system",
       text: verbose
@@ -1157,14 +1181,6 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       return;
     }
 
-    if (!canWriteFiles) {
-      ui.appendEntry({
-        kind: "error",
-        text: `/init needs write access to create ${PROJECT_MEMORY_FILE}. Start chat in agent mode (pnpm dev chat).`,
-      });
-      return;
-    }
-
     if (session.mode !== "agent") {
       ui.appendEntry({
         kind: "error",
@@ -1456,13 +1472,18 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
       await sendPromptTurn(line);
     },
-    onCycleMode: async () => {
+    onCycleMode: () => {
       if (loggedOut) return;
+      if (turnStartedAt !== null) {
+        ui.appendEntry({
+          kind: "error",
+          text: "Finish or interrupt the current turn before switching modes.",
+        });
+        return;
+      }
       const idx = CLI_MODES.indexOf(session.mode);
       const nextMode = CLI_MODES[(idx + 1) % CLI_MODES.length] ?? "agent";
-      await session.query.setPermissionMode(cliModeToPermissionMode(nextMode));
-      session.mode = nextMode;
-      ui.setMode(nextMode);
+      switchMode(nextMode);
     },
     onInterrupt: () => {
       void interruptCurrentTurn();
