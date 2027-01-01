@@ -419,6 +419,7 @@ export function createChatController(initial: {
 
 type ChatScreenProps = {
   controller: ChatUiController;
+  initialHistory?: readonly string[];
   onSubmit: (line: string) => void;
   onCycleMode: () => void;
   onInterrupt: () => void;
@@ -427,6 +428,7 @@ type ChatScreenProps = {
 
 function ChatScreen({
   controller,
+  initialHistory,
   onSubmit,
   onCycleMode,
   onInterrupt,
@@ -706,6 +708,7 @@ function ChatScreen({
       onChange: handleDraftChange,
       onSubmit: handleSubmit,
       onCycleMode,
+      initialHistory,
       slashCommands: slashMatches,
       slashMenuOpen: isSlashMenuOpen,
       slashSelectedIndex: safeSlashSelected,
@@ -720,6 +723,7 @@ function ChatScreen({
 
 export async function runChatInk(params: {
   controller: ChatUiController;
+  initialHistory?: readonly string[];
   onSubmit: (line: string) => void;
   onCycleMode: () => void;
   onInterrupt: () => void;
@@ -728,6 +732,10 @@ export async function runChatInk(params: {
   const instance = render(h(ChatScreen, params), {
     alternateScreen: true,
     exitOnCtrlC: false,
+    kittyKeyboard: {
+      mode: "auto",
+      flags: ["disambiguateEscapeCodes"],
+    },
   });
 
   await instance.waitUntilExit();

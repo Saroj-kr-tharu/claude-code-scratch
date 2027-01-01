@@ -57,6 +57,7 @@ export const SLASH_COMMANDS = [
     { command: "/effort [level]", description: "Switch reasoning effort (low, medium, high, xhigh, max)" },
     { command: "/undo [list|--force]", description: "Restore files from the last edit" },
     { command: "/init [notes]", description: "Create or update CODESATHI.MD with project rules" },
+    { command: "/compact [focus]", description: "Summarize older history to free context window space" },
     { command: "/clear", description: "Start a fresh conversation (keeps your files)" },
     { command: "/cost", description: "Show session cost and token usage in USD" },
     { command: "/resume [id]", description: "List and reopen a saved chat" },

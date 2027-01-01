@@ -1,3 +1,4 @@
+import type { EventEmitter } from "node:events";
 import {
   createElement as h,
   useEffect,
@@ -5,9 +6,13 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { Box, Text, useInput, usePaste } from "ink";
+import { Box, Text, useInput, usePaste, useStdin } from "ink";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import type { CliMode } from "../../agent/modes.js";
+import {
+  appendPromptHistory,
+  normalizePromptHistory,
+} from "../../agent/prompt-history.js";
 import { EFFORT_SYMBOLS } from "../../config/constants.js";
 import {
   ChatSlashMenu,
@@ -64,6 +69,48 @@ export function hasTrailingContinuationBackslash(
   return count % 2 === 1;
 }
 
+export function getLineStart(text: string, cursor: number): number {
+  const safe = Math.max(0, Math.min(cursor, text.length));
+  if (safe === 0) return 0;
+  return text.lastIndexOf("\n", safe - 1) + 1;
+}
+
+export function getLineEnd(text: string, cursor: number): number {
+  const safe = Math.max(0, Math.min(cursor, text.length));
+  const nextBreak = text.indexOf("\n", safe);
+  return nextBreak === -1 ? text.length : nextBreak;
+}
+
+export function getPreviousWordStart(text: string, cursor: number): number {
+  const safe = Math.max(0, Math.min(cursor, text.length));
+  let i = safe;
+  while (i > 0 && (text[i - 1] === " " || text[i - 1] === "\t")) {
+    i--;
+  }
+  if (i === safe && i > 0 && text[i - 1] === "\n") {
+    return i - 1;
+  }
+  while (i > 0 && !/\s/.test(text[i - 1]!)) {
+    i--;
+  }
+  return i;
+}
+
+export function getNextWordEnd(text: string, cursor: number): number {
+  const safe = Math.max(0, Math.min(cursor, text.length));
+  let i = safe;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) {
+    i++;
+  }
+  if (i === safe && i < text.length && text[i] === "\n") {
+    return i + 1;
+  }
+  while (i < text.length && !/\s/.test(text[i]!)) {
+    i++;
+  }
+  return i;
+}
+
 function getVisibleLineWindow(params: {
   cursorLine: number;
   currentStart: number;
@@ -93,6 +140,7 @@ export type ChatPromptProps = {
   lastTurnSummary: string | null;
   disabled?: boolean;
   placeholder?: string;
+  initialHistory?: readonly string[];
   onChange: (next: string) => void;
   onSubmit: (value: string) => void;
   onCycleMode: () => void;
@@ -117,6 +165,7 @@ export function ChatPrompt({
   lastTurnSummary,
   disabled = false,
   placeholder = 'Try "fix lint errors"',
+  initialHistory = [],
   onChange,
   onSubmit,
   onCycleMode,
@@ -133,7 +182,9 @@ export function ChatPrompt({
   const [frame, setFrame] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [cursor, setCursor] = useState(0);
-  const [history, setHistory] = useState<string[]>([]);
+  const [history, setHistory] = useState<string[]>(() =>
+    normalizePromptHistory(initialHistory)
+  );
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [visibleLineStart, setVisibleLineStart] = useState(0);
 
@@ -192,7 +243,7 @@ export function ChatPrompt({
   };
 
   const submitValue = (value: string) => {
-    setHistory((prev) => (prev[prev.length - 1] === value ? prev : [...prev, value]));
+    setHistory((prev) => appendPromptHistory(prev, value));
     setHistoryIndex(-1);
     savedDraftRef.current = "";
     setVisibleLineStart(0);
@@ -222,16 +273,106 @@ export function ChatPrompt({
     { isActive: !disabled }
   );
 
+  const { internal_eventEmitter } = useStdin() as {
+    internal_eventEmitter?: EventEmitter;
+  };
+  const lastRawInputRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (disabled || !internal_eventEmitter) {
+      lastRawInputRef.current = null;
+      return;
+    }
+    const onRawInput = (data: unknown) => {
+      lastRawInputRef.current = typeof data === "string" ? data : null;
+    };
+    internal_eventEmitter.on("input", onRawInput);
+    return () => {
+      internal_eventEmitter.removeListener("input", onRawInput);
+    };
+  }, [disabled, internal_eventEmitter]);
+
   useInput(
     (input, key) => {
-      if (disabled) return;
+      const rawInput = lastRawInputRef.current;
+      lastRawInputRef.current = null;
+
+      if (disabled || key.eventType === "release") return;
 
       if (key.shift && key.tab) {
         onCycleMode();
         return;
       }
 
-      if (key.ctrl || key.meta || key.pageUp || key.pageDown) {
+      if (key.pageUp || key.pageDown) {
+        return;
+      }
+
+      const currentDraft = draftRef.current;
+      const currentCursor = cursorRef.current;
+      const lowerInput = input.toLowerCase();
+
+      const deletePreviousWord = () => {
+        if (currentCursor === 0) return;
+        const wordStart = getPreviousWordStart(currentDraft, currentCursor);
+        const next =
+          currentDraft.slice(0, wordStart) + currentDraft.slice(currentCursor);
+        applyDraft(next, wordStart);
+      };
+
+      const deleteNextWord = () => {
+        if (currentCursor >= currentDraft.length) return;
+        const wordEnd = getNextWordEnd(currentDraft, currentCursor);
+        const next =
+          currentDraft.slice(0, currentCursor) + currentDraft.slice(wordEnd);
+        applyDraft(next, currentCursor);
+      };
+
+      if (key.meta) {
+        if (key.leftArrow || lowerInput === "b") {
+          moveCursor(getPreviousWordStart(currentDraft, currentCursor));
+          return;
+        }
+        if (key.rightArrow || lowerInput === "f") {
+          moveCursor(getNextWordEnd(currentDraft, currentCursor));
+          return;
+        }
+        if (key.backspace) {
+          deletePreviousWord();
+          return;
+        }
+        if (key.delete || lowerInput === "d") {
+          deleteNextWord();
+          return;
+        }
+        return;
+      }
+
+      if (key.ctrl) {
+        if (key.leftArrow) {
+          moveCursor(getPreviousWordStart(currentDraft, currentCursor));
+          return;
+        }
+        if (key.rightArrow) {
+          moveCursor(getNextWordEnd(currentDraft, currentCursor));
+          return;
+        }
+        if (key.delete) {
+          deleteNextWord();
+          return;
+        }
+        if (key.backspace || lowerInput === "w") {
+          deletePreviousWord();
+          return;
+        }
+        if (lowerInput === "a") {
+          moveCursor(getLineStart(currentDraft, currentCursor));
+          return;
+        }
+        if (lowerInput === "e") {
+          moveCursor(getLineEnd(currentDraft, currentCursor));
+          return;
+        }
         return;
       }
 
@@ -260,9 +401,6 @@ export function ChatPrompt({
           return;
         }
       }
-
-      const currentDraft = draftRef.current;
-      const currentCursor = cursorRef.current;
 
       if (key.return) {
         if (key.shift) {
@@ -294,14 +432,12 @@ export function ChatPrompt({
       }
 
       if (key.home) {
-        const lineStart = currentDraft.lastIndexOf("\n", currentCursor - 1) + 1;
-        moveCursor(lineStart);
+        moveCursor(getLineStart(currentDraft, currentCursor));
         return;
       }
 
       if (key.end) {
-        const nextBreak = currentDraft.indexOf("\n", currentCursor);
-        moveCursor(nextBreak === -1 ? currentDraft.length : nextBreak);
+        moveCursor(getLineEnd(currentDraft, currentCursor));
         return;
       }
 
@@ -350,6 +486,10 @@ export function ChatPrompt({
       }
 
       if (key.backspace) {
+        if (process.platform === "win32" && rawInput === "\b") {
+          deletePreviousWord();
+          return;
+        }
         if (currentCursor === 0) return;
         const next =
           currentDraft.slice(0, currentCursor - 1) +

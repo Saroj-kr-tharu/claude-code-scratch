@@ -1,6 +1,7 @@
 import type { EffortLevel, ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import { createSession, type AgentSession } from "../agent/create-session.js";
 import {
+  formatCompactBoundaryMessage,
   formatPartialToolInput,
   formatToolInput,
   parseSdkMessage,
@@ -38,6 +39,11 @@ import {
   formatUndoResult,
   UndoStore,
 } from "../agent/undo-store.js";
+import {
+  appendPromptHistory,
+  loadPromptHistorySync,
+  savePromptHistory,
+} from "../agent/prompt-history.js";
 import { CLI_MODES, EFFORT_LEVELS, SLASH_COMMANDS } from "../config/constants.js";
 import {
   clearCredentials,
@@ -194,6 +200,7 @@ async function handleSlashCommand(
   actions: {
     onResume: (idArg?: string) => Promise<void>;
     onClear: () => Promise<void>;
+    onCompact: (focus?: string) => Promise<void>;
     onMode: (modeArg?: string) => Promise<void>;
     onModel: (modelArg?: string) => Promise<void>;
     onEffort: (effortArg?: string) => Promise<void>;
@@ -230,6 +237,12 @@ async function handleSlashCommand(
 
   if (trimmed === "/clear") {
     await actions.onClear();
+    return { handled: true };
+  }
+
+  if (trimmed === "/compact" || trimmed.startsWith("/compact ")) {
+    const focus = trimmed.slice("/compact".length).trim() || undefined;
+    await actions.onCompact(focus);
     return { handled: true };
   }
 
@@ -328,12 +341,41 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   let hasPersisted = false;
   let sessionGeneration = 0;
   let saveChain: Promise<void> = Promise.resolve();
+  let promptHistory: string[] = loadPromptHistorySync();
+  let historySaveChain: Promise<void> = Promise.resolve();
   let closing = false;
   const costState = createEmptyCostState();
+
+  const recordPromptHistory = (line: string): Promise<void> => {
+    const trimmed = line.trim();
+    if (!trimmed) return historySaveChain;
+    if (promptHistory[promptHistory.length - 1] === trimmed) {
+      return historySaveChain;
+    }
+    const nextHistory = appendPromptHistory(promptHistory, trimmed);
+    promptHistory = nextHistory;
+    const run = async () => {
+      try {
+        await savePromptHistory(nextHistory);
+      } catch (error) {
+        if (!closing) {
+          ui.appendEntry({
+            kind: "error",
+            text: `Failed to save prompt history: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+      }
+    };
+    historySaveChain = historySaveChain.then(run, run);
+    return historySaveChain;
+  };
 
   let turnStartedAt: number | null = null;
   let interrupting = false;
   let pendingInitBaseline: ProjectMemoryStatus | null = null;
+  let pendingCompact = false;
+  let announcedCompacting = false;
+  let sawCompactBoundaryInTurn = false;
   let activeTextEntryId: string | null = null;
   let sawTextStreamInMessage = false;
   let sawAnyTextInTurn = false;
@@ -457,11 +499,46 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             break;
           case "compact":
             sealActiveText();
+            sawCompactBoundaryInTurn = true;
+            announcedCompacting = false;
             ui.appendEntry({
               kind: "system",
-              text: "Context compacted — older history summarized.",
+              text: formatCompactBoundaryMessage(event),
             });
             break;
+          case "status":
+            if (event.status === "compacting") {
+              if (!announcedCompacting) {
+                announcedCompacting = true;
+                sealActiveText();
+                ui.appendEntry({
+                  kind: "system",
+                  text: "Compacting conversation — summarizing older history to free context space…",
+                });
+              }
+            } else if (event.status === null) {
+              announcedCompacting = false;
+              if (event.compactResult === "failed") {
+                sealActiveText();
+                ui.appendEntry({
+                  kind: "error",
+                  text: event.compactError
+                    ? `Compaction failed: ${event.compactError}`
+                    : "Compaction failed — conversation history was kept.",
+                });
+              }
+            }
+            break;
+          case "local_command_output": {
+            const isCompactBoilerplate =
+              sawCompactBoundaryInTurn &&
+              /^Compacted\b.*ctrl\+o/i.test(event.content);
+            if (!isCompactBoilerplate) {
+              sealActiveText();
+              ui.appendEntry({ kind: "system", text: event.content });
+            }
+            break;
+          }
           case "stream_message_start":
             if (event.isSubagent) break;
             sawTextStreamInMessage = false;
@@ -640,7 +717,12 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
           case "result": {
             const wasInterrupted = interrupting;
             const initBaseline = pendingInitBaseline;
+            const wasCompact = pendingCompact;
+            const compactedThisTurn = sawCompactBoundaryInTurn;
             pendingInitBaseline = null;
+            pendingCompact = false;
+            announcedCompacting = false;
+            sawCompactBoundaryInTurn = false;
             interrupting = false;
             sealActiveText();
             finalizePendingTools(!event.ok, wasInterrupted);
@@ -658,7 +740,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
                 : 0;
             const summary = wasInterrupted
               ? `Interrupted after ${elapsedSec}s · ${formatDoneTime(new Date())}`
-              : `Worked for ${elapsedSec}s · done ${formatDoneTime(new Date())} |  ${event.numTurns} turns  |  $${event.costUsd.toFixed(4)}`;
+              : wasCompact && compactedThisTurn && event.ok
+                ? `Compacted in ${elapsedSec}s · done ${formatDoneTime(new Date())} |  ${event.numTurns} turns  |  $${event.costUsd.toFixed(4)}`
+                : `Worked for ${elapsedSec}s · done ${formatDoneTime(new Date())} |  ${event.numTurns} turns  |  $${event.costUsd.toFixed(4)}`;
             if (wasInterrupted) {
               ui.appendEntry({ kind: "system", text: "Interrupted by user." });
             } else if (!event.ok) {
@@ -696,6 +780,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       if (isStale()) return;
       const wasInterrupted = interrupting;
       pendingInitBaseline = null;
+      pendingCompact = false;
+      announcedCompacting = false;
+      sawCompactBoundaryInTurn = false;
       interrupting = false;
       sealActiveText();
       finalizePendingTools(true, wasInterrupted);
@@ -751,6 +838,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
     interrupting = false;
     pendingInitBaseline = null;
+    pendingCompact = false;
+    announcedCompacting = false;
+    sawCompactBoundaryInTurn = false;
     turnStartedAt = null;
     undoStore.clear();
     resetTurnTracking();
@@ -1220,6 +1310,56 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     await sendPromptTurn(prompt, notes ? `/init ${notes}` : "/init");
   };
 
+  const handleCompact = async (focus?: string) => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before compacting the chat.",
+      });
+      return;
+    }
+
+    const hasConversation = ui
+      .getState()
+      .entries.some((entry) => entry.kind === "assistant" || entry.kind === "tool");
+    if (!hasConversation) {
+      ui.appendEntry({
+        kind: "system",
+        text: "Nothing to compact yet — start a conversation first.",
+      });
+      return;
+    }
+
+    if (focus) {
+      const focusMentions = await validateFileMentions(focus, cwd);
+      if (focusMentions.blocked.length > 0) {
+        ui.appendEntry({
+          kind: "error",
+          text: formatBlockedMentionsError(focusMentions.blocked),
+        });
+        return;
+      }
+      if (turnStartedAt !== null) return;
+    }
+
+    pendingCompact = true;
+    announcedCompacting = true;
+    sawCompactBoundaryInTurn = false;
+    ui.appendEntry({
+      kind: "system",
+      text: focus
+        ? `Compacting conversation (focus: "${focus}") — summarizing older history…`
+        : "Compacting conversation — summarizing older history to free context space…",
+    });
+
+    const prompt = focus ? `/compact ${focus}` : "/compact";
+    await sendPromptTurn(prompt, focus ? `/compact ${focus}` : "/compact");
+    if (turnStartedAt === null) {
+      pendingCompact = false;
+      announcedCompacting = false;
+    }
+  };
+
   const resumeToSession = async (loaded: SavedSession) => {
     await saveCurrentSession();
 
@@ -1229,6 +1369,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
     interrupting = false;
     pendingInitBaseline = null;
+    pendingCompact = false;
+    announcedCompacting = false;
+    sawCompactBoundaryInTurn = false;
     turnStartedAt = null;
     undoStore.clear();
     resetTurnTracking();
@@ -1358,6 +1501,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       }
       interrupting = false;
       pendingInitBaseline = null;
+      pendingCompact = false;
+      announcedCompacting = false;
+      sawCompactBoundaryInTurn = false;
       finalizePendingTools(true, true);
       resetTurnTracking();
       turnStartedAt = null;
@@ -1392,7 +1538,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
   await runChatInk({
     controller: ui,
+    initialHistory: promptHistory,
     onSubmit: async (line) => {
+      void recordPromptHistory(line);
       ui.appendEntry({ kind: "user", text: line });
 
       const slash = await handleSlashCommand(line, session, ui, verbose, {
@@ -1415,6 +1563,16 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             return;
           }
           await handleClear();
+        },
+        onCompact: async (focus) => {
+          if (loggedOut) {
+            ui.appendEntry({
+              kind: "error",
+              text: "You are logged out. Run /login first.",
+            });
+            return;
+          }
+          await handleCompact(focus);
         },
         onMode: async (modeArg) => {
           if (loggedOut) {
@@ -1463,7 +1621,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       });
       if (slash.handled) {
         if (slash.exit) {
-          await saveCurrentSession();
+          await Promise.all([saveCurrentSession(), historySaveChain]);
           shutdown();
           ui.exit();
         }
@@ -1491,7 +1649,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     onExit: shutdown,
   });
 
-  await saveCurrentSession();
+  await Promise.all([saveCurrentSession(), historySaveChain]);
   shutdown();
   await processing;
 }

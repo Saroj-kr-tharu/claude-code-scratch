@@ -2,6 +2,7 @@ import type {
   EffortLevel,
   ModelUsage,
   SDKMessage,
+  SDKStatus,
 } from "@anthropic-ai/claude-agent-sdk";
 import { fmt, truncateLines } from "../ui/format.js";
 import { startSpinner, stopSpinner } from "../ui/spinner.js";
@@ -24,7 +25,20 @@ export type ToolResultInfo = {
 
 export type ParsedSdkEvent =
   | { type: "init"; model: string; sessionId: string; effort?: EffortLevel | null }
-  | { type: "compact" }
+  | {
+      type: "compact";
+      trigger: "manual" | "auto";
+      preTokens: number;
+      postTokens?: number;
+      durationMs?: number;
+    }
+  | {
+      type: "status";
+      status: SDKStatus;
+      compactResult?: "success" | "failed";
+      compactError?: string;
+    }
+  | { type: "local_command_output"; content: string }
   | { type: "stream_message_start"; isSubagent: boolean }
   | { type: "stream_text_delta"; text: string; isSubagent: boolean }
   | {
@@ -273,6 +287,47 @@ function indentBlock(text: string, prefix: string): string {
     .join("\n");
 }
 
+export function formatCompactBoundaryMessage(
+  event: Extract<ParsedSdkEvent, { type: "compact" }>
+): string {
+  const label =
+    event.trigger === "auto" ? "Context auto-compacted" : "Context compacted";
+  const details: string[] = [];
+
+  if (event.preTokens > 0 && event.postTokens !== undefined && event.postTokens >= 0) {
+    const pre = event.preTokens.toLocaleString("en-US");
+    const post = event.postTokens.toLocaleString("en-US");
+    if (event.postTokens < event.preTokens) {
+      const pct = Math.round(
+        ((event.preTokens - event.postTokens) / event.preTokens) * 100
+      );
+      details.push(`${pre} → ${post} tokens (-${pct}%)`);
+    } else {
+      details.push(`${pre} → ${post} tokens`);
+    }
+  } else if (event.preTokens > 0) {
+    details.push(
+      `${event.preTokens.toLocaleString("en-US")} tokens before compaction`
+    );
+  }
+
+  if (typeof event.durationMs === "number" && event.durationMs > 0) {
+    details.push(`${(event.durationMs / 1000).toFixed(1)}s`);
+  }
+
+  if (details.length === 0) {
+    return `${label} — older history summarized. Re-read files if exact details are needed.`;
+  }
+
+  return `${label} — ${details.join(" · ")}. Older history summarized — re-read files if exact details are needed.`;
+}
+
+export function stripLocalCommandTags(content: string): string {
+  return content
+    .replace(/<\/?local-command-(?:stdout|stderr)>/gi, "")
+    .trim();
+}
+
 export function createMessageHandler(options: MesageHandlerOptions = {}) {
   const { verbose = false } = options;
 
@@ -318,7 +373,23 @@ export function createMessageHandler(options: MesageHandlerOptions = {}) {
 
       case "compact": {
         flushStreamLine();
-        console.log(fmt.system("Context compacted - older history summarized"));
+        console.log(fmt.system(formatCompactBoundaryMessage(event)));
+        break;
+      }
+
+      case "status": {
+        if (event.status === "compacting") {
+          flushStreamLine();
+          console.log(
+            fmt.system("Compacting conversation — summarizing older history…")
+          );
+        } else if (event.compactResult === "failed") {
+          flushStreamLine();
+          const detail = event.compactError
+            ? `Compaction failed: ${event.compactError}`
+            : "Compaction failed — conversation history was kept.";
+          console.log(fmt.error(detail));
+        }
         break;
       }
 
@@ -446,7 +517,27 @@ export function parseSdkMessage(message: SDKMessage): ParsedSdkEvent | null {
         };
       }
       if (message.subtype === "compact_boundary") {
-        return { type: "compact" };
+        const meta = message.compact_metadata;
+        return {
+          type: "compact",
+          trigger: meta.trigger,
+          preTokens: meta.pre_tokens,
+          postTokens: meta.post_tokens,
+          durationMs: meta.duration_ms,
+        };
+      }
+      if (message.subtype === "status") {
+        return {
+          type: "status",
+          status: message.status,
+          compactResult: message.compact_result,
+          compactError: message.compact_error,
+        };
+      }
+      if (message.subtype === "local_command_output") {
+        const cleaned = stripLocalCommandTags(message.content);
+        if (!cleaned) return null;
+        return { type: "local_command_output", content: cleaned };
       }
       return null;
     }
