@@ -1,5 +1,10 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import chalk from "chalk";
+import {
+    formatAttachedMentionsNote,
+    formatBlockedMentionsError,
+    validateFileMentions,
+} from "./file-mentions.js";
 import { createMessageHandler } from "./message-handler.js";
 import { buildModeOptions, CliMode } from "./modes.js";
 
@@ -12,6 +17,15 @@ export type RunQueryOptions = {
 export async function runQuery(prompt: string, options: RunQueryOptions={}) {
     try {
         const {verbose = false, mode= "agent"} = options;
+        const mentions = await validateFileMentions(prompt, process.cwd());
+        if (mentions.blocked.length > 0) {
+            console.error(chalk.red(formatBlockedMentionsError(mentions.blocked)));
+            process.exitCode = 1;
+            return;
+        }
+        if (mentions.attached.length > 0) {
+            console.log(chalk.dim(formatAttachedMentionsNote(mentions.attached)));
+        }
         const onMessage = createMessageHandler({ verbose });
         for await (const message of query({
             prompt,

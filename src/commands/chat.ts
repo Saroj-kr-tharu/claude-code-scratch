@@ -21,6 +21,11 @@ import {
   type SavedSession,
 } from "../agent/session-store.js";
 import {
+  formatAttachedMentionsNote,
+  formatBlockedMentionsError,
+  validateFileMentions,
+} from "../agent/file-mentions.js";
+import {
   buildInitPrompt,
   findExistingMemoryFiles,
   getProjectMemoryStatus,
@@ -802,8 +807,23 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     });
   };
 
-  const sendPromptTurn = (prompt: string) => {
+  const sendPromptTurn = async (prompt: string): Promise<void> => {
     if (turnStartedAt !== null) return;
+    const mentions = await validateFileMentions(prompt, cwd);
+    if (turnStartedAt !== null) return;
+    if (mentions.blocked.length > 0) {
+      ui.appendEntry({
+        kind: "error",
+        text: formatBlockedMentionsError(mentions.blocked),
+      });
+      return;
+    }
+    if (mentions.attached.length > 0) {
+      ui.appendEntry({
+        kind: "system",
+        text: formatAttachedMentionsNote(mentions.attached),
+      });
+    }
     interrupting = false;
     turnStartedAt = Date.now();
     resetTurnTracking();
@@ -836,6 +856,17 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       return;
     }
 
+    if (notes) {
+      const noteMentions = await validateFileMentions(notes, cwd);
+      if (noteMentions.blocked.length > 0) {
+        ui.appendEntry({
+          kind: "error",
+          text: formatBlockedMentionsError(noteMentions.blocked),
+        });
+        return;
+      }
+    }
+
     const baseline = await getProjectMemoryStatus(cwd);
     const existingMemoryFiles = await findExistingMemoryFiles(cwd);
     if (turnStartedAt !== null) return;
@@ -853,7 +884,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         ? `Initializing project memory — inspecting this repo to update ${PROJECT_MEMORY_FILE}…`
         : `Initializing project memory — inspecting this repo to create ${PROJECT_MEMORY_FILE}…`,
     });
-    sendPromptTurn(prompt);
+    await sendPromptTurn(prompt);
   };
 
   const resumeToSession = async (loaded: SavedSession) => {
@@ -1032,7 +1063,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         return;
       }
 
-      sendPromptTurn(line);
+      await sendPromptTurn(line);
     },
     onCycleMode: async () => {
       const idx = CLI_MODES.indexOf(session.mode);
