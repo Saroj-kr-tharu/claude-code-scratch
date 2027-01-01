@@ -40,7 +40,8 @@ export type ChatUiController = {
   getState: () => ChatUiState;
   subscribe: (listener: (state: ChatUiState) => void) => () => void;
   setState: (updater: (prev: ChatUiState) => ChatUiState) => void;
-  appendEntry: (entry: Omit<ChatEntry, "id">) => void;
+  appendEntry: (entry: Omit<ChatEntry, "id">) => string;
+  updateEntry: (id: string, updater: (prev: ChatEntry) => ChatEntry) => void;
   setMode: (mode: CliMode) => void;
   setModel: (model: string) => void;
   startTurn: () => void;
@@ -99,6 +100,19 @@ export function createChatController(initial: {
         ...prev,
         entries: [...prev.entries, { ...entry, id } as ChatEntry],
       }));
+      return id;
+    },
+    updateEntry: (id, updater) => {
+      setState((prev) => {
+        const idx = prev.entries.findIndex((e) => e.id === id);
+        if (idx === -1) return prev;
+        const current = prev.entries[idx]!;
+        const updated = updater(current);
+        if (updated === current) return prev;
+        const nextEntries = prev.entries.slice();
+        nextEntries[idx] = updated;
+        return { ...prev, entries: nextEntries };
+      });
     },
     setMode: (mode) => setState((prev) => ({ ...prev, mode })),
     setModel: (model) => setState((prev) => ({ ...prev, model })),

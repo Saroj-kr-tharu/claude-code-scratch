@@ -1,6 +1,6 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import chalk from "chalk";
-import { handleMessage, MesageHandlerOptions } from "./message-handler.js";
+import { createMessageHandler } from "./message-handler.js";
 import { buildModeOptions, CliMode } from "./modes.js";
 
 
@@ -11,12 +11,13 @@ export type RunQueryOptions = {
 
 export async function runQuery(prompt: string, options: RunQueryOptions={}) {
     try {
-        const {verbose = false, mode= "agent"} = options; 
+        const {verbose = false, mode= "agent"} = options;
+        const onMessage = createMessageHandler({ verbose });
         for await (const message of query({
             prompt,
             options: buildModeOptions(mode)
         })) {
-            handleMessage(message, {verbose});
+            onMessage(message);
         }
 
     } catch (error) {

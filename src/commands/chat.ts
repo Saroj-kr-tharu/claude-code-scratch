@@ -1,6 +1,10 @@
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
 import { createSession } from "../agent/create-session.js";
-import { parseSdkMessage } from "../agent/message-handler.js";
+import {
+  formatPartialToolInput,
+  formatToolInput,
+  parseSdkMessage,
+} from "../agent/message-handler.js";
 import { CLI_MODES, SLASH_COMMANDS } from "../config/constants.js";
 import {
   BASE_OPTIONS,
@@ -97,12 +101,53 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   const session = createSession(initialMode, (req) => ui.requestPermission(req));
 
   let turnStartedAt: number | null = null;
-  let turnToolCount = 0;
+  let activeTextEntryId: string | null = null;
+  let sawTextStreamInMessage = false;
+  let sawAnyTextInTurn = false;
+  const streamingToolsByIndex = new Map<
+    number,
+    { entryId: string; name: string; rawJson: string }
+  >();
+  const toolEntryByUseId = new Map<string, string>();
+
+  const sealActiveText = () => {
+    if (!activeTextEntryId) return;
+    const id = activeTextEntryId;
+    activeTextEntryId = null;
+    ui.updateEntry(id, (prev) =>
+      prev.kind === "assistant" && prev.streaming
+        ? { ...prev, streaming: false }
+        : prev
+    );
+  };
+
+  const finalizePendingTools = (failed: boolean) => {
+    for (const entry of ui.getState().entries) {
+      if (
+        entry.kind === "tool" &&
+        (entry.status === "streaming" || entry.status === "running")
+      ) {
+        ui.updateEntry(entry.id, (prev) =>
+          prev.kind === "tool"
+            ? { ...prev, status: failed ? "error" : "done" }
+            : prev
+        );
+      }
+    }
+  };
+
+  const resetTurnTracking = () => {
+    activeTextEntryId = null;
+    sawTextStreamInMessage = false;
+    sawAnyTextInTurn = false;
+    streamingToolsByIndex.clear();
+    toolEntryByUseId.clear();
+  };
 
   const processing = (async () => {
     try {
       for await (const message of session.query) {
-        if (verbose) {
+        if (verbose && message.type !== "stream_event") {
           ui.appendEntry({ kind: "system", text: `[${message.type}]` });
         }
 
@@ -114,24 +159,192 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             ui.setModel(event.model);
             break;
           case "compact":
+            sealActiveText();
             ui.appendEntry({
               kind: "system",
               text: "Context compacted — older history summarized.",
             });
             break;
-          case "assistant":
-            if (event.tools.length > 0) {
-              turnToolCount += event.tools.length;
-              ui.appendEntry({
-                kind: "tool",
-                text: `Ran ${event.tools.length} tool${event.tools.length === 1 ? "" : "s"} (${event.tools.join(", ")})`,
+          case "stream_message_start":
+            if (event.isSubagent) break;
+            sawTextStreamInMessage = false;
+            streamingToolsByIndex.clear();
+            break;
+          case "stream_text_delta":
+            if (event.isSubagent) break;
+            sawTextStreamInMessage = true;
+            sawAnyTextInTurn = true;
+            if (!activeTextEntryId) {
+              activeTextEntryId = ui.appendEntry({
+                kind: "assistant",
+                text: event.text,
+                streaming: true,
               });
-            }
-            if (event.text) {
-              ui.appendEntry({ kind: "assistant", text: event.text });
+            } else {
+              const id = activeTextEntryId;
+              const delta = event.text;
+              ui.updateEntry(id, (prev) =>
+                prev.kind === "assistant"
+                  ? { ...prev, text: prev.text + delta, streaming: true }
+                  : prev
+              );
             }
             break;
+          case "stream_tool_start": {
+            if (event.isSubagent) break;
+            sealActiveText();
+            let entryId = event.id ? toolEntryByUseId.get(event.id) : undefined;
+            if (!entryId) {
+              entryId = ui.appendEntry({
+                kind: "tool",
+                toolUseId: event.id || undefined,
+                name: event.name,
+                input: "",
+                status: "streaming",
+              });
+              if (event.id) {
+                toolEntryByUseId.set(event.id, entryId);
+              }
+            }
+            if (event.index >= 0) {
+              streamingToolsByIndex.set(event.index, {
+                entryId,
+                name: event.name,
+                rawJson: "",
+              });
+            }
+            break;
+          }
+          case "stream_tool_input_delta": {
+            if (event.isSubagent) break;
+            const slot = streamingToolsByIndex.get(event.index);
+            if (!slot) break;
+            slot.rawJson += event.partialJson;
+            const formatted = formatPartialToolInput(slot.name, slot.rawJson);
+            ui.updateEntry(slot.entryId, (prev) =>
+              prev.kind === "tool" ? { ...prev, input: formatted } : prev
+            );
+            break;
+          }
+          case "stream_tool_stop": {
+            if (event.isSubagent) break;
+            const slot = streamingToolsByIndex.get(event.index);
+            if (!slot) break;
+            ui.updateEntry(slot.entryId, (prev) =>
+              prev.kind === "tool" && prev.status === "streaming"
+                ? { ...prev, status: "running" }
+                : prev
+            );
+            break;
+          }
+          case "stream_message_stop":
+            if (event.isSubagent) break;
+            sealActiveText();
+            break;
+          case "assistant": {
+            if (event.isSubagent) {
+              for (const tool of event.tools) {
+                const formattedInput = formatToolInput(tool.name, tool.input);
+                const existingId = tool.id
+                  ? toolEntryByUseId.get(tool.id)
+                  : undefined;
+                if (existingId) {
+                  ui.updateEntry(existingId, (prev) =>
+                    prev.kind === "tool"
+                      ? {
+                          ...prev,
+                          input: formattedInput,
+                          status:
+                            prev.status === "streaming" ? "running" : prev.status,
+                        }
+                      : prev
+                  );
+                } else {
+                  const id = ui.appendEntry({
+                    kind: "tool",
+                    toolUseId: tool.id || undefined,
+                    name: `[subagent] ${tool.name}`,
+                    input: formattedInput,
+                    status: "running",
+                  });
+                  if (tool.id) toolEntryByUseId.set(tool.id, id);
+                }
+              }
+              break;
+            }
+
+            sealActiveText();
+            for (const tool of event.tools) {
+              const formattedInput = formatToolInput(tool.name, tool.input);
+              const existingId = tool.id
+                ? toolEntryByUseId.get(tool.id)
+                : undefined;
+              if (existingId) {
+                ui.updateEntry(existingId, (prev) =>
+                  prev.kind === "tool"
+                    ? {
+                        ...prev,
+                        input: formattedInput,
+                        status:
+                          prev.status === "streaming" ? "running" : prev.status,
+                      }
+                    : prev
+                );
+              } else {
+                const id = ui.appendEntry({
+                  kind: "tool",
+                  toolUseId: tool.id || undefined,
+                  name: tool.name,
+                  input: formattedInput,
+                  status: "running",
+                });
+                if (tool.id) toolEntryByUseId.set(tool.id, id);
+              }
+            }
+            if (event.text && !sawTextStreamInMessage) {
+              ui.appendEntry({ kind: "assistant", text: event.text });
+              sawAnyTextInTurn = true;
+            } else if (sawTextStreamInMessage) {
+              sawAnyTextInTurn = true;
+            }
+            sawTextStreamInMessage = false;
+            streamingToolsByIndex.clear();
+            break;
+          }
+          case "tool_results": {
+            for (const res of event.results) {
+              const existingId = res.toolUseId
+                ? toolEntryByUseId.get(res.toolUseId)
+                : undefined;
+              if (existingId) {
+                ui.updateEntry(existingId, (prev) =>
+                  prev.kind === "tool"
+                    ? {
+                        ...prev,
+                        result: res.content,
+                        status: res.isError ? "error" : "done",
+                      }
+                    : prev
+                );
+              } else {
+                ui.appendEntry({
+                  kind: "tool",
+                  toolUseId: res.toolUseId || undefined,
+                  name: event.isSubagent ? "[subagent] tool" : "tool",
+                  input: "",
+                  result: res.content,
+                  status: res.isError ? "error" : "done",
+                });
+              }
+            }
+            break;
+          }
           case "result": {
+            sealActiveText();
+            finalizePendingTools(!event.ok);
+            if (event.ok && !sawAnyTextInTurn && event.text) {
+              ui.appendEntry({ kind: "assistant", text: event.text });
+            }
             const elapsedSec =
               turnStartedAt !== null
                 ? Math.max(0, Math.round((Date.now() - turnStartedAt) / 1000))
@@ -141,18 +354,17 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
               ui.appendEntry({ kind: "error", text: `Stopped: ${event.subtype}` });
             }
             turnStartedAt = null;
-            turnToolCount = 0;
+            resetTurnTracking();
             ui.finishTurn(summary);
             break;
           }
-          case "tool_result":
-            if (verbose) {
-              ui.appendEntry({ kind: "tool", text: `← ${event.preview}` });
-            }
-            break;
         }
       }
     } catch (error) {
+      sealActiveText();
+      finalizePendingTools(true);
+      resetTurnTracking();
+      turnStartedAt = null;
       ui.finishTurn();
       ui.appendEntry({
         kind: "error",
@@ -182,7 +394,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
       if (turnStartedAt !== null) return;
       turnStartedAt = Date.now();
-      turnToolCount = 0;
+      resetTurnTracking();
       ui.startTurn();
       session.inputQueue.push(line);
     },

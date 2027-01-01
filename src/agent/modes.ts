@@ -25,6 +25,7 @@ export const BASE_OPTIONS = {
   maxBudgetUsd: 2.0,
   effort: "medium" as const,
   settingSources: ["project"] as Options["settingSources"],
+  includePartialMessages: true,
   hooks: createSafetyHooks(),
 };
 

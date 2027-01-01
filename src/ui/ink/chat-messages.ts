@@ -8,10 +8,20 @@ import {
 } from "react";
 import { Box, measureElement, Text, type DOMElement } from "ink";
 
+export type ToolEntryStatus = "streaming" | "running" | "done" | "error";
+
 export type ChatEntry =
   | { id: string; kind: "user"; text: string }
-  | { id: string; kind: "assistant"; text: string }
-  | { id: string; kind: "tool"; text: string }
+  | { id: string; kind: "assistant"; text: string; streaming?: boolean }
+  | {
+      id: string;
+      kind: "tool";
+      toolUseId?: string;
+      name: string;
+      input: string;
+      result?: string;
+      status: ToolEntryStatus;
+    }
   | { id: string; kind: "system"; text: string }
   | { id: string; kind: "error"; text: string };
 
@@ -322,17 +332,26 @@ function MarkdownTable({
 function AssistantMessage({
   text,
   contentWidth,
+  streaming = false,
 }: {
   text: string;
   contentWidth: number;
+  streaming?: boolean;
 }): ReactElement {
   const blocks = parseMarkdownBlocks(text);
+  const lastIdx = blocks.length - 1;
+  const cursor = streaming ? h(Text, { key: "cursor", color: "cyan" }, "▍") : null;
+  const lastBlock = lastIdx >= 0 ? blocks[lastIdx] : null;
+  const needsTrailingCursor =
+    Boolean(cursor) &&
+    (!lastBlock || lastBlock.type === "table" || lastBlock.type === "blank");
 
   return h(
     Box,
     { flexDirection: "column", flexShrink: 0, width: contentWidth, marginBottom: 1 },
     ...blocks.map((block, i) => {
       const key = `b-${i}`;
+      const blockCursor = i === lastIdx && !needsTrailingCursor ? cursor : null;
       switch (block.type) {
         case "blank":
           return h(Text, { key }, " ");
@@ -340,7 +359,12 @@ function AssistantMessage({
           return h(
             Box,
             { key, flexShrink: 0 },
-            h(Text, { bold: true, color: "white", wrap: "wrap" }, ...renderInline(block.text, key))
+            h(
+              Text,
+              { bold: true, color: "white", wrap: "wrap" },
+              ...renderInline(block.text, key),
+              blockCursor
+            )
           );
         case "code":
           return h(
@@ -359,9 +383,11 @@ function AssistantMessage({
               h(
                 Text,
                 { key: `${key}-l${lIdx}`, color: CODE_COLOR, wrap: "wrap" },
-                line || " "
+                line || " ",
+                lIdx === block.lines.length - 1 ? blockCursor : null
               )
-            )
+            ),
+            block.lines.length === 0 ? blockCursor : null
           );
         case "table":
           return h(MarkdownTable, {
@@ -379,17 +405,117 @@ function AssistantMessage({
               Text,
               { wrap: "wrap" },
               `${block.indent}${block.marker} `,
-              ...renderInline(block.text, key)
+              ...renderInline(block.text, key),
+              blockCursor
             )
           );
         case "paragraph":
           return h(
             Box,
             { key, flexShrink: 0 },
-            h(Text, { wrap: "wrap" }, ...renderInline(block.text, key))
+            h(Text, { wrap: "wrap" }, ...renderInline(block.text, key), blockCursor)
           );
       }
-    })
+    }),
+    needsTrailingCursor ? cursor : null
+  );
+}
+
+function ToolDetailSection({
+  label,
+  text,
+  color,
+  dimColor,
+  width,
+}: {
+  label: string;
+  text: string;
+  color?: string;
+  dimColor?: boolean;
+  width: number;
+}): ReactElement {
+  const lines = text.split("\n");
+  const labelText = label.padEnd(4);
+  const contentWidth = Math.max(10, width - 6);
+
+  return h(
+    Box,
+    { flexDirection: "row", flexShrink: 0, paddingLeft: 2, width },
+    h(
+      Box,
+      { width: 4, flexShrink: 0 },
+      h(Text, { dimColor: true, color: label === "err" ? "red" : undefined }, labelText)
+    ),
+    h(
+      Box,
+      { flexDirection: "column", flexGrow: 1, flexShrink: 1, width: contentWidth },
+      ...lines.map((line, i) =>
+        h(
+          Text,
+          {
+            key: `tl-${i}`,
+            color,
+            dimColor,
+            wrap: "wrap",
+          },
+          line || " "
+        )
+      )
+    )
+  );
+}
+
+function ToolEntryView({
+  entry,
+  contentWidth,
+}: {
+  entry: Extract<ChatEntry, { kind: "tool" }>;
+  contentWidth: number;
+}): ReactElement {
+  const statusMeta =
+    entry.status === "streaming"
+      ? { glyph: "◌", color: "yellow", suffix: " (preparing…)" }
+      : entry.status === "running"
+        ? { glyph: "●", color: "yellow", suffix: " (running…)" }
+        : entry.status === "error"
+          ? { glyph: "✗", color: "red", suffix: "" }
+          : { glyph: "✓", color: "green", suffix: "" };
+
+  return h(
+    Box,
+    {
+      flexDirection: "column",
+      flexShrink: 0,
+      marginBottom: 1,
+      paddingLeft: 1,
+      width: contentWidth,
+    },
+    h(
+      Text,
+      { wrap: "truncate-end" },
+      h(Text, { color: statusMeta.color }, `${statusMeta.glyph} `),
+      h(Text, { bold: true, color: "white" }, entry.name),
+      statusMeta.suffix
+        ? h(Text, { dimColor: true }, statusMeta.suffix)
+        : null
+    ),
+    entry.input
+      ? h(ToolDetailSection, {
+          label: "in",
+          text: entry.input,
+          color: CODE_COLOR,
+          width: Math.max(10, contentWidth - 1),
+        })
+      : null,
+    entry.result !== undefined
+      ? h(ToolDetailSection, {
+          label: entry.status === "error" ? "err" : "out",
+          text: entry.result || "(no output)",
+          color: entry.status === "error" ? "red" : undefined,
+          dimColor: entry.status !== "error",
+          width: Math.max(10, contentWidth - 1),
+        })
+      : null
   );
 }
 
@@ -472,16 +598,17 @@ export function ChatMessages({
               )
             );
           case "tool":
-            return h(
-              Box,
-              { key: entry.id, flexShrink: 0, marginBottom: 1, paddingLeft: 1 },
-              h(Text, { dimColor: true, wrap: "wrap" }, entry.text)
-            );
+            return h(ToolEntryView, {
+              key: entry.id,
+              entry,
+              contentWidth,
+            });
           case "assistant":
             return h(AssistantMessage, {
               key: entry.id,
               text: entry.text,
               contentWidth,
+              streaming: entry.streaming,
             });
           case "system":
             return h(
