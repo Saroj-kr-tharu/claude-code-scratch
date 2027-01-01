@@ -1,8 +1,9 @@
-import { statSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 export const PROJECT_MEMORY_FILE = "CODESATHI.MD";
+const PROJECT_MEMORY_LOWER = PROJECT_MEMORY_FILE.toLowerCase();
 
 const ALTERNATE_MEMORY_FILES = ["CLAUDE.md", ".claude/CLAUDE.md"] as const;
 
@@ -21,11 +22,50 @@ async function statFileIfPresent(filePath: string): Promise<number | null> {
   }
 }
 
+async function resolveProjectMemoryFile(cwd: string): Promise<string | null> {
+  const canonicalPath = path.join(cwd, PROJECT_MEMORY_FILE);
+  if ((await statFileIfPresent(canonicalPath)) !== null) {
+    return PROJECT_MEMORY_FILE;
+  }
+  try {
+    const entries = await fs.readdir(cwd);
+    const match = entries.find(
+      (name) => name.toLowerCase() === PROJECT_MEMORY_LOWER
+    );
+    if (match && (await statFileIfPresent(path.join(cwd, match))) !== null) {
+      return match;
+    }
+  } catch {
+    // Ignore unreadable directories.
+  }
+  return null;
+}
+
+function resolveProjectMemoryPathSync(cwd: string): string | null {
+  const canonicalPath = path.join(cwd, PROJECT_MEMORY_FILE);
+  try {
+    if (statSync(canonicalPath).isFile()) return canonicalPath;
+  } catch {
+    // Fall back to a case-insensitive match for case-sensitive filesystems.
+  }
+  try {
+    const match = readdirSync(cwd).find(
+      (name) => name.toLowerCase() === PROJECT_MEMORY_LOWER
+    );
+    if (!match) return null;
+    const candidate = path.join(cwd, match);
+    return statSync(candidate).isFile() ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getProjectMemoryStatus(
   cwd: string
 ): Promise<ProjectMemoryStatus> {
-  const memoryPath = path.join(cwd, PROJECT_MEMORY_FILE);
-  const mtimeMs = await statFileIfPresent(memoryPath);
+  const fileName = await resolveProjectMemoryFile(cwd);
+  const memoryPath = path.join(cwd, fileName ?? PROJECT_MEMORY_FILE);
+  const mtimeMs = fileName ? await statFileIfPresent(memoryPath) : null;
   return {
     path: memoryPath,
     exists: mtimeMs !== null,
@@ -35,9 +75,9 @@ export async function getProjectMemoryStatus(
 
 export async function findExistingMemoryFiles(cwd: string): Promise<string[]> {
   const found: string[] = [];
-  const rootPath = path.join(cwd, PROJECT_MEMORY_FILE);
-  if ((await statFileIfPresent(rootPath)) !== null) {
-    found.push(PROJECT_MEMORY_FILE);
+  const rootFile = await resolveProjectMemoryFile(cwd);
+  if (rootFile !== null) {
+    found.push(rootFile);
   }
   for (const relPath of ALTERNATE_MEMORY_FILES) {
     const fullPath = path.join(cwd, relPath);
@@ -49,9 +89,9 @@ export async function findExistingMemoryFiles(cwd: string): Promise<string[]> {
 }
 
 export function readProjectMemorySync(cwd: string): string | null {
-  const memoryPath = path.join(cwd, PROJECT_MEMORY_FILE);
+  const memoryPath = resolveProjectMemoryPathSync(cwd);
+  if (!memoryPath) return null;
   try {
-    if (!statSync(memoryPath).isFile()) return null;
     const content = readFileSync(memoryPath, "utf8").trim();
     return content.length > 0 ? content : null;
   } catch {

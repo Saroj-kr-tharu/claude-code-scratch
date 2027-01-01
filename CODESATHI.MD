@@ -1,4 +1,4 @@
-# CLAUDE.md
+# CODESATHI.MD
 
 ## Overview
 
@@ -20,7 +20,7 @@ Verified in `package.json`:
 - `src/index.ts`: entry point; calls `createCli().parse(process.argv)`.
 - `src/cli.ts`: Commander program (`CodeSathi`) defining the subcommands above.
 - `src/commands/`: `chat.ts` (interactive session controller: slash commands, SDK stream handling, saving, `/init`, `/model`, `/resume`, `/cost`), `wake-up.ts` (banner → preflight → mode picker → chat).
-- `src/agent/`: `modes.ts` (`CliMode`, `BASE_OPTIONS`, `buildModeOptions`), `create-session.ts` (`query()` with an `InputQueue`), `run-query.ts` (one-shot), `permission.ts` (`canUseTool` prompts), `hooks.ts` (PreToolUse safety hooks), `project-memory.ts` (`CLAUDE.md` discovery and `/init` prompt), `session-store.ts`, `models.ts`, `message-handler.ts`, `input-queue.ts`.
+- `src/agent/`: `modes.ts` (`CliMode`, `BASE_OPTIONS`, `buildModeOptions`), `create-session.ts` (`query()` with an `InputQueue`), `run-query.ts` (one-shot), `permission.ts` (`canUseTool` prompts), `hooks.ts` (PreToolUse safety hooks), `file-mentions.ts` (`@path` mention extraction/validation), `project-memory.ts` (`CODESATHI.MD` discovery, sync loader, and `/init` prompt), `session-store.ts`, `models.ts`, `message-handler.ts`, `input-queue.ts`.
 - `src/ui/`: plain-terminal helpers (`banner.ts`, `spinner.ts`, `diff.ts`, `format.ts`); `src/ui/ink/` holds the Ink screens and components.
 - `src/config/`: `env.ts` (`requireApiKey`, loads `dotenv/config`), `constants.ts` (`CLI_MODES`, `SLASH_COMMANDS`).
 
@@ -43,4 +43,4 @@ Verified in `package.json`:
 - **Suspicious dependency**: `devDependencies` contains `"typecript": "0.0.1-security"`. It is a misspelling of `typescript` and is not a TypeScript compiler. Don't treat it as one, and consider removing it.
 - **Package metadata mismatch**: `"main": "src/index.js"` points at a file that doesn't exist. The program name (`CodeSathi`) differs from the package name.
 - **Gitignored files**: `.gitignore` excludes `pnpm-lock.yaml` and `pnpm-workspace.yaml`, so they are not tracked. Don't rely on them being committed.
-- **Project memory**: `/init` writes `CLAUDE.md` at the project root through the agent in agent mode. It is loaded in new chats via `settingSources: ["project"]`. Run `/clear` to apply changes to an existing chat.
+- **Project memory**: `/init` creates or updates `CODESATHI.MD` at the project root through the agent in agent mode. If `CODESATHI.MD` already exists (or `CLAUDE.md` / `.claude/CLAUDE.md` exist), `/init` reads them first to preserve rules and keep guidance consistent. New sessions load `CODESATHI.MD` into the system prompt via `buildProjectMemoryAppend` in `src/agent/modes.ts` (and project SDK settings load via `settingSources: ["project"]`). Run `/clear` to apply changes to an existing chat.
