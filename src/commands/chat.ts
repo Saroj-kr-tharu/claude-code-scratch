@@ -192,6 +192,34 @@ function formatDoneTime(date: Date): string {
   });
 }
 
+const EXACT_SLASH_COMMANDS = new Set([
+  "/help",
+  "/exit",
+  "/login",
+  "/logout",
+  "/clear",
+  "/cost",
+  "/context",
+]);
+
+const ARG_SLASH_COMMANDS = [
+  "/compact",
+  "/init",
+  "/model",
+  "/effort",
+  "/undo",
+  "/resume",
+  "/mode",
+] as const;
+
+function isKnownSlashCommand(line: string): boolean {
+  const trimmed = line.trim();
+  if (EXACT_SLASH_COMMANDS.has(trimmed)) return true;
+  return ARG_SLASH_COMMANDS.some(
+    (cmd) => trimmed === cmd || trimmed.startsWith(`${cmd} `)
+  );
+}
+
 async function handleSlashCommand(
   line: string,
   session: AgentSession,
@@ -371,7 +399,40 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   let turnStartedAt: number | null = null;
+  let startingTurn = false;
+  let queuedPrompts: string[] = [];
+  let drainingQueue = false;
   let interrupting = false;
+
+  const isTurnBusy = () => turnStartedAt !== null || startingTurn;
+
+  const syncQueuedPrompts = () => {
+    ui.setQueuedPrompts(queuedPrompts);
+  };
+
+  const clearQueuedPrompts = (): number => {
+    const count = queuedPrompts.length;
+    if (count === 0) return 0;
+    queuedPrompts = [];
+    syncQueuedPrompts();
+    return count;
+  };
+
+  const enqueuePrompt = (prompt: string) => {
+    queuedPrompts = [...queuedPrompts, prompt];
+    syncQueuedPrompts();
+  };
+
+  const reportClearedQueue = (count: number, reason?: string) => {
+    if (count <= 0) return;
+    const noun = count === 1 ? "prompt" : "prompts";
+    ui.appendEntry({
+      kind: "system",
+      text: reason
+        ? `Cleared ${count} queued ${noun} (${reason}).`
+        : `Cleared ${count} queued ${noun}.`,
+    });
+  };
   let pendingInitBaseline: ProjectMemoryStatus | null = null;
   let pendingCompact = false;
   let announcedCompacting = false;
@@ -772,6 +833,13 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             resetTurnTracking();
             ui.finishTurn(summary);
             void saveCurrentSession(summary);
+            if (wasInterrupted) {
+              reportClearedQueue(clearQueuedPrompts());
+            } else if (!event.ok) {
+              reportClearedQueue(clearQueuedPrompts(), "previous turn stopped");
+            } else if (!closing && !loggedOut && queuedPrompts.length > 0) {
+              void drainQueue();
+            }
             break;
           }
         }
@@ -792,11 +860,13 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       ui.finishTurn();
       if (wasInterrupted) {
         ui.appendEntry({ kind: "system", text: "Interrupted by user." });
+        reportClearedQueue(clearQueuedPrompts());
       } else {
         ui.appendEntry({
           kind: "error",
           text: `Session error: ${error instanceof Error ? error.message : String(error)}`,
         });
+        reportClearedQueue(clearQueuedPrompts(), "session error");
       }
     }
   };
@@ -822,7 +892,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleClear = async () => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before clearing the chat.",
@@ -842,6 +912,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     announcedCompacting = false;
     sawCompactBoundaryInTurn = false;
     turnStartedAt = null;
+    clearQueuedPrompts();
     undoStore.clear();
     resetTurnTracking();
     archiveAndResetConversationCost();
@@ -901,7 +972,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleMode = async (modeArg?: string) => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before switching modes.",
@@ -940,7 +1011,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleModel = async (modelArg?: string) => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before switching models.",
@@ -1005,7 +1076,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleEffort = async (effortArg?: string) => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before switching effort.",
@@ -1105,7 +1176,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleUndo = async (undoArg?: string) => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before running /undo.",
@@ -1148,7 +1219,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleLogin = async () => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before logging in.",
@@ -1194,7 +1265,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleLogout = async () => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before logging out.",
@@ -1208,6 +1279,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       const previousSession = session;
       sessionGeneration += 1;
       loggedOut = true;
+      clearQueuedPrompts();
       ui.setUsername(null);
       ui.setLoggedOut(true);
       closeAgentSession(previousSession);
@@ -1230,40 +1302,74 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   const sendPromptTurn = async (
     prompt: string,
     checkpointLabel?: string
-  ): Promise<void> => {
+  ): Promise<boolean> => {
     if (loggedOut) {
       ui.appendEntry({
         kind: "error",
         text: "You are logged out. Run /login to sign in with your username and API key.",
       });
-      return;
+      return false;
     }
-    if (turnStartedAt !== null) return;
-    const mentions = await validateFileMentions(prompt, cwd);
-    if (turnStartedAt !== null) return;
-    if (mentions.blocked.length > 0) {
-      ui.appendEntry({
-        kind: "error",
-        text: formatBlockedMentionsError(mentions.blocked),
-      });
-      return;
+    if (isTurnBusy()) return false;
+    startingTurn = true;
+    const gen = sessionGeneration;
+    try {
+      const mentions = await validateFileMentions(prompt, cwd);
+      if (
+        gen !== sessionGeneration ||
+        closing ||
+        loggedOut ||
+        turnStartedAt !== null
+      ) {
+        return false;
+      }
+      if (mentions.blocked.length > 0) {
+        ui.appendEntry({
+          kind: "error",
+          text: formatBlockedMentionsError(mentions.blocked),
+        });
+        return false;
+      }
+      if (mentions.attached.length > 0) {
+        ui.appendEntry({
+          kind: "system",
+          text: formatAttachedMentionsNote(mentions.attached),
+        });
+      }
+      interrupting = false;
+      turnStartedAt = Date.now();
+      undoStore.beginTurn(checkpointLabel ?? prompt);
+      resetTurnTracking();
+      ui.startTurn();
+      session.inputQueue.push(prompt);
+      return true;
+    } finally {
+      startingTurn = false;
     }
-    if (mentions.attached.length > 0) {
-      ui.appendEntry({
-        kind: "system",
-        text: formatAttachedMentionsNote(mentions.attached),
-      });
+  };
+
+  const drainQueue = async (): Promise<void> => {
+    if (drainingQueue) return;
+    drainingQueue = true;
+    try {
+      while (!closing && !loggedOut && !isTurnBusy() && queuedPrompts.length > 0) {
+        const [nextPrompt, ...rest] = queuedPrompts;
+        queuedPrompts = rest;
+        syncQueuedPrompts();
+        if (!nextPrompt) continue;
+        ui.appendEntry({ kind: "user", text: nextPrompt });
+        const started = await sendPromptTurn(nextPrompt);
+        if (started) {
+          break;
+        }
+      }
+    } finally {
+      drainingQueue = false;
     }
-    interrupting = false;
-    turnStartedAt = Date.now();
-    undoStore.beginTurn(checkpointLabel ?? prompt);
-    resetTurnTracking();
-    ui.startTurn();
-    session.inputQueue.push(prompt);
   };
 
   const handleInit = async (notes?: string) => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before running /init.",
@@ -1311,7 +1417,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleCompact = async (focus?: string) => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before compacting the chat.",
@@ -1373,6 +1479,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     announcedCompacting = false;
     sawCompactBoundaryInTurn = false;
     turnStartedAt = null;
+    clearQueuedPrompts();
     undoStore.clear();
     resetTurnTracking();
     archiveAndResetConversationCost();
@@ -1416,7 +1523,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const handleResume = async (idArg?: string) => {
-    if (turnStartedAt !== null) {
+    if (isTurnBusy()) {
       ui.appendEntry({
         kind: "error",
         text: "Finish or interrupt the current turn before resuming a chat.",
@@ -1486,6 +1593,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     interrupting = true;
     ui.setInterrupting(true);
     sealActiveText();
+    reportClearedQueue(clearQueuedPrompts());
 
     if (ui.getState().pendingPermission) {
       ui.resolvePermission("deny");
@@ -1518,6 +1626,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
   const shutdown = () => {
     closing = true;
+    clearQueuedPrompts();
     if (ui.getState().resumePicker) {
       ui.resolveResumeSelection(null);
     }
@@ -1541,6 +1650,10 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     initialHistory: promptHistory,
     onSubmit: async (line) => {
       void recordPromptHistory(line);
+      if (isTurnBusy() && !isKnownSlashCommand(line)) {
+        enqueuePrompt(line);
+        return;
+      }
       ui.appendEntry({ kind: "user", text: line });
 
       const slash = await handleSlashCommand(line, session, ui, verbose, {
@@ -1628,11 +1741,14 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         return;
       }
 
-      await sendPromptTurn(line);
+      const started = await sendPromptTurn(line);
+      if (!started && queuedPrompts.length > 0) {
+        void drainQueue();
+      }
     },
     onCycleMode: () => {
       if (loggedOut) return;
-      if (turnStartedAt !== null) {
+      if (isTurnBusy()) {
         ui.appendEntry({
           kind: "error",
           text: "Finish or interrupt the current turn before switching modes.",

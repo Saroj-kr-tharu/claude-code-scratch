@@ -74,6 +74,7 @@ export type ChatUiState = {
   isLoggedOut: boolean;
   isRunning: boolean;
   isInterrupting: boolean;
+  queuedPrompts: string[];
   turnStartedAt: number | null;
   lastTurnSummary: string | null;
   pendingPermission: PermissionPromptRequest | null;
@@ -108,6 +109,7 @@ export type ChatUiController = {
   setUsername: (username: string | null) => void;
   setLoggedOut: (isLoggedOut: boolean) => void;
   setInterrupting: (interrupting: boolean) => void;
+  setQueuedPrompts: (prompts: string[]) => void;
   startTurn: () => void;
   finishTurn: (summary?: string) => void;
   requestPermission: (
@@ -160,6 +162,7 @@ export function createChatController(initial: {
     isLoggedOut: false,
     isRunning: false,
     isInterrupting: false,
+    queuedPrompts: [],
     turnStartedAt: null,
     lastTurnSummary: null,
     pendingPermission: null,
@@ -237,6 +240,7 @@ export function createChatController(initial: {
         lastTurnSummary: snapshot.lastTurnSummary,
         isRunning: false,
         isInterrupting: false,
+        queuedPrompts: [],
         turnStartedAt: null,
         sessionVersion: prev.sessionVersion + 1,
       }));
@@ -250,6 +254,13 @@ export function createChatController(initial: {
       setState((prev) =>
         prev.isInterrupting === isInterrupting ? prev : { ...prev, isInterrupting }
       ),
+    setQueuedPrompts: (prompts) =>
+      setState((prev) =>
+        prev.queuedPrompts.length === prompts.length &&
+        prev.queuedPrompts.every((p, idx) => p === prompts[idx])
+          ? prev
+          : { ...prev, queuedPrompts: prompts.slice() }
+      ),
     startTurn: () =>
       setState((prev) => ({
         ...prev,
@@ -262,6 +273,7 @@ export function createChatController(initial: {
         ...prev,
         isRunning: false,
         isInterrupting: false,
+        queuedPrompts: [],
         turnStartedAt: null,
         lastTurnSummary: summary ?? prev.lastTurnSummary,
       })),
@@ -696,6 +708,7 @@ function ChatScreen({
       effort: state.effort,
       isRunning: state.isRunning,
       isInterrupting: state.isInterrupting,
+      queuedPrompts: state.queuedPrompts,
       turnStartedAt: state.turnStartedAt,
       lastTurnSummary: state.lastTurnSummary,
       disabled:

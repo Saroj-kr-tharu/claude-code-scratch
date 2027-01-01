@@ -23,6 +23,7 @@ import {
 
 const SPINNER_FRAMES = ["✻", "✶", "✳", "✢", "·", "✢", "✳", "✶"];
 const MAX_VISIBLE_DRAFT_LINES = 8;
+const MAX_VISIBLE_QUEUED_PROMPTS = 3;
 const MODE_META: Record<CliMode, { label: string; color: string }> = {
   agent: { label: "agent mode", color: "#4ADE80" },
   ask: { label: "ask mode", color: "#89B4FA" },
@@ -136,6 +137,7 @@ export type ChatPromptProps = {
   effort: EffortLevel;
   isRunning: boolean;
   isInterrupting?: boolean;
+  queuedPrompts?: readonly string[];
   turnStartedAt: number | null;
   lastTurnSummary: string | null;
   disabled?: boolean;
@@ -161,6 +163,7 @@ export function ChatPrompt({
   effort,
   isRunning,
   isInterrupting = false,
+  queuedPrompts = [],
   turnStartedAt,
   lastTurnSummary,
   disabled = false,
@@ -539,6 +542,40 @@ export function ChatPrompt({
     lines.length - (safeLineStart + visibleLines.length)
   );
 
+  const queuedCount = queuedPrompts.length;
+  const queuedSuffix = queuedCount > 0 ? ` · ${queuedCount} queued` : "";
+  const visibleQueued =
+    queuedCount > MAX_VISIBLE_QUEUED_PROMPTS
+      ? queuedPrompts.slice(0, MAX_VISIBLE_QUEUED_PROMPTS - 1)
+      : queuedPrompts;
+  const hiddenQueued = queuedCount - visibleQueued.length;
+  const queuedSection =
+    queuedCount > 0
+      ? h(
+          Box,
+          { flexDirection: "column", paddingX: 1, flexShrink: 0, width: cols },
+          ...visibleQueued.map((promptText, idx) => {
+            const singleLine = promptText.replace(/\s+/g, " ").trim();
+            const label =
+              queuedCount === 1
+                ? "↳ queued: "
+                : `↳ queued (${idx + 1}/${queuedCount}): `;
+            return h(
+              Text,
+              { key: `queued-${idx}`, dimColor: true, wrap: "truncate-end" },
+              `  ${label}${singleLine}`
+            );
+          }),
+          hiddenQueued > 0
+            ? h(
+                Text,
+                { dimColor: true, wrap: "truncate-end" },
+                `  ↳ +${hiddenQueued} more queued`
+              )
+            : null
+        )
+      : null;
+
   const statusRow = isRunning
     ? h(
         Box,
@@ -548,7 +585,7 @@ export function ChatPrompt({
           { dimColor: true, wrap: "truncate-end" },
           isInterrupting
             ? `${SPINNER_FRAMES[frame] ?? "✻"} Interrupting… ${elapsedSec}s`
-            : `${SPINNER_FRAMES[frame] ?? "✻"} Working... ${elapsedSec}s · Esc or Ctrl+C to interrupt`
+            : `${SPINNER_FRAMES[frame] ?? "✻"} Working... ${elapsedSec}s${queuedSuffix} · Esc or Ctrl+C to interrupt`
         )
       )
     : lastTurnSummary
@@ -583,6 +620,7 @@ export function ChatPrompt({
   return h(
     Box,
     { flexDirection: "column", flexShrink: 0, width: cols },
+    queuedSection,
     !menuVisible || isRunning || lastTurnSummary ? statusRow : null,
     menuVisible
       ? h(ChatSlashMenu, {
