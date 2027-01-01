@@ -13,12 +13,16 @@ export type AgentSession = {
 export function createSession(
   mode: CliMode,
   onPrompt?: PermissionPromptHandler,
-  resumeSessionId?: string
+  resumeSessionId?: string,
+  model?: string
 ): AgentSession {
   const inputQueue = new InputQueue();
   const options = buildModeOptions(mode, onPrompt);
   if (resumeSessionId) {
     options.resume = resumeSessionId;
+  }
+  if (model) {
+    options.model = model;
   }
   const agentQuery = query({
     prompt: inputQueue.generator(),

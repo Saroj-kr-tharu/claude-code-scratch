@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Box, render, useApp, useInput, useWindowSize } from "ink";
 import type { CliMode } from "../../agent/modes.js";
+import type { ModelOption } from "../../agent/models.js";
 import type { SavedSessionSummary } from "../../agent/session-store.js";
 import type {
   PermissionPromptChoice,
@@ -15,6 +16,7 @@ import type {
 } from "./permission.js";
 import { ChatHeader } from "./chat-header.js";
 import { ChatMessages, type ChatEntry } from "./chat-messages.js";
+import { ChatModelPicker } from "./chat-model-picker.js";
 import { ChatPermissionPrompt } from "./chat-permission-prompt.js";
 import { ChatPrompt } from "./chat-prompt.js";
 import { ChatResumePicker } from "./chat-resume-picker.js";
@@ -31,6 +33,11 @@ export type ResumePickerState = {
   currentSessionId?: string;
 };
 
+export type ModelPickerState = {
+  models: ModelOption[];
+  currentModel: string;
+};
+
 export type ChatUiState = {
   entries: ChatEntry[];
   mode: CliMode;
@@ -43,6 +50,7 @@ export type ChatUiState = {
   lastTurnSummary: string | null;
   pendingPermission: PermissionPromptRequest | null;
   resumePicker: ResumePickerState | null;
+  modelPicker: ModelPickerState | null;
   sessionVersion: number;
 };
 
@@ -72,6 +80,11 @@ export type ChatUiController = {
     currentSessionId?: string
   ) => Promise<SavedSessionSummary | null>;
   resolveResumeSelection: (session: SavedSessionSummary | null) => void;
+  requestModelSelection: (
+    models: ModelOption[],
+    currentModel: string
+  ) => Promise<ModelOption | null>;
+  resolveModelSelection: (model: ModelOption | null) => void;
   exit: () => void;
 };
 
@@ -94,12 +107,14 @@ export function createChatController(initial: {
     lastTurnSummary: null,
     pendingPermission: null,
     resumePicker: null,
+    modelPicker: null,
     sessionVersion: 0,
   };
 
   const listeners = new Set<(next: ChatUiState) => void>();
   let permissionResolver: ((choice: PermissionPromptChoice) => void) | null = null;
   let resumeResolver: ((session: SavedSessionSummary | null) => void) | null = null;
+  let modelResolver: ((model: ModelOption | null) => void) | null = null;
   let cleanupPermissionAbort: (() => void) | null = null;
   let exitHandler: (() => void) | null = null;
 
@@ -239,6 +254,27 @@ export function createChatController(initial: {
       );
       resolve?.(session);
     },
+    requestModelSelection: (models, currentModel) =>
+      new Promise<ModelOption | null>((resolve) => {
+        if (modelResolver) {
+          const previous = modelResolver;
+          modelResolver = null;
+          previous(null);
+        }
+        modelResolver = resolve;
+        setState((prev) => ({
+          ...prev,
+          modelPicker: { models, currentModel },
+        }));
+      }),
+    resolveModelSelection: (model) => {
+      const resolve = modelResolver;
+      modelResolver = null;
+      setState((prev) =>
+        prev.modelPicker === null ? prev : { ...prev, modelPicker: null }
+      );
+      resolve?.(model);
+    },
     exit: () => {
       exitHandler?.();
     },
@@ -314,7 +350,7 @@ function ChatScreen({
     const current = controller.getState();
     const isCtrlC = key.ctrl && input.toLowerCase() === "c";
 
-    if (current.resumePicker) {
+    if (current.resumePicker || current.modelPicker) {
       return;
     }
 
@@ -407,7 +443,16 @@ function ChatScreen({
             onSelect: (session) => controller.resolveResumeSelection(session),
             onCancel: () => controller.resolveResumeSelection(null),
           })
-        : null,
+        : state.modelPicker
+          ? h(ChatModelPicker, {
+              models: state.modelPicker.models,
+              currentModel: state.modelPicker.currentModel,
+              cols,
+              rows: termRows,
+              onSelect: (model) => controller.resolveModelSelection(model),
+              onCancel: () => controller.resolveModelSelection(null),
+            })
+          : null,
     h(ChatPrompt, {
       cols,
       draft,
@@ -417,7 +462,10 @@ function ChatScreen({
       isInterrupting: state.isInterrupting,
       turnStartedAt: state.turnStartedAt,
       lastTurnSummary: state.lastTurnSummary,
-      disabled: state.pendingPermission !== null || state.resumePicker !== null,
+      disabled:
+        state.pendingPermission !== null ||
+        state.resumePicker !== null ||
+        state.modelPicker !== null,
       onChange: setDraft,
       onSubmit: handleSubmit,
       onCycleMode,

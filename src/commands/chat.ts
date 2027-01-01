@@ -1,9 +1,17 @@
+import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import { createSession, type AgentSession } from "../agent/create-session.js";
 import {
   formatPartialToolInput,
   formatToolInput,
   parseSdkMessage,
 } from "../agent/message-handler.js";
+import {
+  formatModelLabel,
+  isSameModel,
+  mergeAvailableModels,
+  MODEL_PRESETS,
+  resolveModelInput,
+} from "../agent/models.js";
 import {
   countUserMessages,
   createSessionDraft,
@@ -30,6 +38,121 @@ export type ChatOptions = {
   verbose?: boolean;
 };
 
+type SessionCostState = {
+  currentCostUsd: number;
+  currentTurns: number;
+  currentDurationMs: number;
+  currentDurationApiMs: number;
+  currentModelUsage: Record<string, ModelUsage>;
+  priorChatsCostUsd: number;
+  priorChatsTurns: number;
+  priorChatCount: number;
+};
+
+function createEmptyCostState(): SessionCostState {
+  return {
+    currentCostUsd: 0,
+    currentTurns: 0,
+    currentDurationMs: 0,
+    currentDurationApiMs: 0,
+    currentModelUsage: {},
+    priorChatsCostUsd: 0,
+    priorChatsTurns: 0,
+    priorChatCount: 0,
+  };
+}
+
+function formatUsd(amount: number): string {
+  return `$${amount.toFixed(4)}`;
+}
+
+function formatDurationMs(ms: number): string {
+  const totalSec = ms / 1000;
+  if (totalSec < 60) {
+    return `${totalSec.toFixed(1)}s`;
+  }
+  const mins = Math.floor(totalSec / 60);
+  const secs = Math.round(totalSec % 60);
+  return `${mins}m ${secs}s`;
+}
+
+function formatTokenCount(count: number): string {
+  return count.toLocaleString("en-US");
+}
+
+function formatCostReport(cost: SessionCostState, budgetUsd: number): string {
+  const lines: string[] = [];
+  const totalLaunchUsd = cost.priorChatsCostUsd + cost.currentCostUsd;
+
+  if (cost.currentTurns === 0 && cost.currentCostUsd === 0) {
+    lines.push(`Session cost: ${formatUsd(0)}`);
+    lines.push("No billable turns completed in this conversation yet.");
+    lines.push(`Budget limit: $${budgetUsd.toFixed(2)} per conversation`);
+    if (cost.priorChatsCostUsd > 0) {
+      lines.push(
+        `Earlier chats this launch (${cost.priorChatCount}): ${formatUsd(cost.priorChatsCostUsd)}`
+      );
+      lines.push(`Total this launch: ${formatUsd(totalLaunchUsd)}`);
+    }
+    return lines.join("\n");
+  }
+
+  const remainingUsd = Math.max(0, budgetUsd - cost.currentCostUsd);
+  const durationParts = [formatDurationMs(cost.currentDurationMs)];
+  if (cost.currentDurationApiMs > 0) {
+    durationParts.push(`${formatDurationMs(cost.currentDurationApiMs)} API`);
+  }
+  const turnLabel = `${cost.currentTurns} ${cost.currentTurns === 1 ? "turn" : "turns"}`;
+
+  lines.push(
+    `Session cost: ${formatUsd(cost.currentCostUsd)} (${turnLabel} · ${durationParts.join(", ")})`
+  );
+  lines.push(
+    `Budget limit: ${formatUsd(cost.currentCostUsd)} / $${budgetUsd.toFixed(2)} used (${formatUsd(remainingUsd)} remaining)`
+  );
+
+  const modelEntries = Object.entries(cost.currentModelUsage).sort(
+    ([, a], [, b]) => b.costUSD - a.costUSD
+  );
+  if (modelEntries.length > 0) {
+    lines.push("");
+    lines.push("Usage by model:");
+    for (const [modelId, usage] of modelEntries) {
+      lines.push(`  ${formatModelLabel(modelId)}  ${formatUsd(usage.costUSD)}`);
+      const tokenParts = [
+        `in ${formatTokenCount(usage.inputTokens)}`,
+        `out ${formatTokenCount(usage.outputTokens)}`,
+      ];
+      if (usage.thinkingTokens && usage.thinkingTokens > 0) {
+        tokenParts.push(`thinking ${formatTokenCount(usage.thinkingTokens)}`);
+      }
+      if (usage.cacheReadInputTokens > 0) {
+        tokenParts.push(`cache read ${formatTokenCount(usage.cacheReadInputTokens)}`);
+      }
+      if (usage.cacheCreationInputTokens > 0) {
+        tokenParts.push(`cache write ${formatTokenCount(usage.cacheCreationInputTokens)}`);
+      }
+      if (usage.webSearchRequests > 0) {
+        tokenParts.push(`web search ${formatTokenCount(usage.webSearchRequests)}`);
+      }
+      lines.push(`    ${tokenParts.join(" · ")}`);
+    }
+  }
+
+  if (cost.priorChatsCostUsd > 0) {
+    lines.push("");
+    lines.push(
+      `Earlier chats this launch (${cost.priorChatCount}): ${formatUsd(cost.priorChatsCostUsd)}`
+    );
+    lines.push(`Total this launch: ${formatUsd(totalLaunchUsd)}`);
+  }
+
+  lines.push("");
+  lines.push("Note: USD figures are estimates from the Claude Agent SDK, not a final invoice.");
+
+  return lines.join("\n");
+}
+
 function formatDoneTime(date: Date): string {
   return date.toLocaleTimeString("en-US", {
     hour: "numeric",
@@ -44,6 +167,9 @@ async function handleSlashCommand(
   verbose: boolean,
   actions: {
     onResume: (idArg?: string) => Promise<void>;
+    onClear: () => Promise<void>;
+    onModel: (modelArg?: string) => Promise<void>;
+    onCost: () => void;
   }
 ): Promise<{ handled: boolean; exit?: boolean }> {
   const trimmed = line.trim();
@@ -58,6 +184,22 @@ async function handleSlashCommand(
 
   if (trimmed === "/exit") {
     return { handled: true, exit: true };
+  }
+
+  if (trimmed === "/clear") {
+    await actions.onClear();
+    return { handled: true };
+  }
+
+  if (trimmed === "/cost") {
+    actions.onCost();
+    return { handled: true };
+  }
+
+  if (trimmed === "/model" || trimmed.startsWith("/model ")) {
+    const modelArg = trimmed.slice("/model".length).trim() || undefined;
+    await actions.onModel(modelArg);
+    return { handled: true };
   }
 
   if (trimmed === "/resume" || trimmed.startsWith("/resume ")) {
@@ -119,16 +261,18 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   const onPrompt = (req: Parameters<ChatUiController["requestPermission"]>[0]) =>
     ui.requestPermission(req);
 
-  let session: AgentSession = createSession(initialMode, onPrompt);
+  let activeModel: string = BASE_OPTIONS.model;
+  let session: AgentSession = createSession(initialMode, onPrompt, undefined, activeModel);
   let currentSession: SavedSession = createSessionDraft({
     cwd,
     mode: initialMode,
-    model: BASE_OPTIONS.model,
+    model: activeModel,
   });
   let hasPersisted = false;
   let sessionGeneration = 0;
   let saveChain: Promise<void> = Promise.resolve();
   let closing = false;
+  const costState = createEmptyCostState();
 
   let turnStartedAt: number | null = null;
   let interrupting = false;
@@ -240,6 +384,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
           case "init":
             currentSession.sdkSessionId = event.sessionId;
             currentSession.model = event.model;
+            activeModel = event.model;
             if (!hasPersisted) {
               currentSession.id = event.sessionId;
             }
@@ -432,6 +577,11 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             interrupting = false;
             sealActiveText();
             finalizePendingTools(!event.ok, wasInterrupted);
+            costState.currentCostUsd = event.costUsd;
+            costState.currentModelUsage = event.modelUsage;
+            costState.currentTurns += event.numTurns;
+            costState.currentDurationMs += event.durationMs;
+            costState.currentDurationApiMs += event.durationApiMs;
             if (!wasInterrupted && event.ok && !sawAnyTextInTurn && event.text) {
               ui.appendEntry({ kind: "assistant", text: event.text });
             }
@@ -482,6 +632,137 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     target.query.close();
   };
 
+  const archiveAndResetConversationCost = () => {
+    if (costState.currentCostUsd > 0 || costState.currentTurns > 0) {
+      costState.priorChatsCostUsd += costState.currentCostUsd;
+      costState.priorChatsTurns += costState.currentTurns;
+      costState.priorChatCount += 1;
+    }
+    costState.currentCostUsd = 0;
+    costState.currentTurns = 0;
+    costState.currentDurationMs = 0;
+    costState.currentDurationApiMs = 0;
+    costState.currentModelUsage = {};
+  };
+
+  const handleClear = async () => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before clearing the chat.",
+      });
+      return;
+    }
+
+    await saveCurrentSession();
+
+    const previousSession = session;
+    sessionGeneration += 1;
+    const nextGen = sessionGeneration;
+
+    interrupting = false;
+    turnStartedAt = null;
+    resetTurnTracking();
+    archiveAndResetConversationCost();
+
+    closeAgentSession(previousSession);
+
+    currentSession = createSessionDraft({
+      cwd,
+      mode: session.mode,
+      model: activeModel,
+    });
+    hasPersisted = false;
+
+    session = createSession(session.mode, onPrompt, undefined, activeModel);
+
+    ui.restoreSession({
+      entries: [],
+      mode: session.mode,
+      model: activeModel,
+      lastTurnSummary: null,
+    });
+
+    ui.appendEntry({
+      kind: "system",
+      text: `Started a fresh conversation · ${session.mode} mode · ${formatModelLabel(activeModel)} (files untouched)`,
+    });
+
+    processing = processSession(session, nextGen);
+  };
+
+  const handleModel = async (modelArg?: string) => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before switching models.",
+      });
+      return;
+    }
+
+    let availableModels = mergeAvailableModels();
+    try {
+      const sdkModels = await session.query.supportedModels();
+      if (sdkModels.length > 0) {
+        availableModels = mergeAvailableModels(sdkModels);
+      }
+    } catch {
+      // Fall back to built-in model presets if the SDK cannot list models yet.
+    }
+
+    const target = modelArg
+      ? resolveModelInput(modelArg, availableModels)
+      : await ui.requestModelSelection(availableModels, activeModel);
+
+    if (!modelArg && !target) {
+      return;
+    }
+
+    if (!target) {
+      const names = MODEL_PRESETS.map((m) => m.displayName).join(", ");
+      ui.appendEntry({
+        kind: "error",
+        text: `Unknown model: "${modelArg}". Try: ${names}`,
+      });
+      return;
+    }
+
+    if (
+      isSameModel(target.id, activeModel) ||
+      (target.resolvedModel !== undefined &&
+        isSameModel(target.resolvedModel, activeModel))
+    ) {
+      ui.appendEntry({
+        kind: "system",
+        text: `Already using ${formatModelLabel(activeModel)}.`,
+      });
+      return;
+    }
+
+    try {
+      await session.query.setModel(target.id);
+      activeModel = target.id;
+      currentSession.model = target.id;
+      ui.setModel(target.id);
+      ui.appendEntry({
+        kind: "system",
+        text: `Model switched to ${formatModelLabel(target.id)}`,
+      });
+    } catch (error) {
+      ui.appendEntry({
+        kind: "error",
+        text: `Failed to switch model: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
+  const handleCost = () => {
+    ui.appendEntry({
+      kind: "system",
+      text: formatCostReport(costState, BASE_OPTIONS.maxBudgetUsd),
+    });
+  };
+
   const resumeToSession = async (loaded: SavedSession) => {
     await saveCurrentSession();
 
@@ -492,6 +773,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     interrupting = false;
     turnStartedAt = null;
     resetTurnTracking();
+    archiveAndResetConversationCost();
 
     closeAgentSession(previousSession);
 
@@ -499,12 +781,14 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       ...loaded,
       entries: loaded.entries.slice(),
     };
+    activeModel = loaded.model;
     hasPersisted = true;
 
     session = createSession(
       loaded.mode,
       onPrompt,
-      loaded.sdkSessionId ?? undefined
+      loaded.sdkSessionId ?? undefined,
+      loaded.model || undefined
     );
 
     ui.restoreSession({
@@ -626,6 +910,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     if (ui.getState().resumePicker) {
       ui.resolveResumeSelection(null);
     }
+    if (ui.getState().modelPicker) {
+      ui.resolveModelSelection(null);
+    }
     closeAgentSession(session);
   };
 
@@ -636,6 +923,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
       const slash = await handleSlashCommand(line, session, ui, verbose, {
         onResume: handleResume,
+        onClear: handleClear,
+        onModel: handleModel,
+        onCost: handleCost,
       });
       if (slash.handled) {
         if (slash.exit) {

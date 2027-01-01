@@ -1,4 +1,4 @@
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { ModelUsage, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { fmt, truncateLines } from "../ui/format.js";
 import { startSpinner, stopSpinner } from "../ui/spinner.js";
 
@@ -52,6 +52,9 @@ export type ParsedSdkEvent =
       text: string;
       numTurns: number;
       costUsd: number;
+      durationMs: number;
+      durationApiMs: number;
+      modelUsage: Record<string, ModelUsage>;
     };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -534,6 +537,9 @@ export function parseSdkMessage(message: SDKMessage): ParsedSdkEvent | null {
         text: message.subtype === "success" ? (message.result?.trim() ?? "") : "",
         numTurns: message.num_turns,
         costUsd: message.total_cost_usd,
+        durationMs: message.duration_ms ?? 0,
+        durationApiMs: message.duration_api_ms ?? 0,
+        modelUsage: message.modelUsage ?? {},
       };
     }
     default:

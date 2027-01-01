@@ -1,5 +1,6 @@
 import { createElement as h, type ReactElement } from "react";
 import { Box, Text } from "ink";
+import { formatModelLabel } from "../../agent/models.js";
 
 const MASCOT_COLOR = "#D77757";
 const MASCOT_LINES = [
@@ -44,7 +45,11 @@ export function ChatHeader({
         " ",
         h(Text, { dimColor: true }, version)
       ),
-      h(Text, { dimColor: true, wrap: "truncate-end" }, `${model} · ${billingLabel}`),
+      h(
+        Text,
+        { dimColor: true, wrap: "truncate-end" },
+        `${formatModelLabel(model)} · ${billingLabel}`
+      ),
       h(Text, { dimColor: true, wrap: "truncate-end" }, cwd)
     )
   );

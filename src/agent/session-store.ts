@@ -120,6 +120,7 @@ export function sanitizeEntriesForSave(entries: ChatEntry[]): ChatEntry[] {
       const trimmed = entry.text.trim();
       return !(
         trimmed === "/exit" ||
+        trimmed === "/clear" ||
         trimmed === "/resume" ||
         trimmed.startsWith("/resume ")
       );
