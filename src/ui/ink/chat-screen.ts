@@ -8,6 +8,7 @@ import {
 } from "react";
 import { Box, render, useApp, useInput, useWindowSize } from "ink";
 import type { CliMode } from "../../agent/modes.js";
+import type { SavedSessionSummary } from "../../agent/session-store.js";
 import type {
   PermissionPromptChoice,
   PermissionPromptRequest,
@@ -16,6 +17,7 @@ import { ChatHeader } from "./chat-header.js";
 import { ChatMessages, type ChatEntry } from "./chat-messages.js";
 import { ChatPermissionPrompt } from "./chat-permission-prompt.js";
 import { ChatPrompt } from "./chat-prompt.js";
+import { ChatResumePicker } from "./chat-resume-picker.js";
 
 const WHEEL_SCROLL_LINES = 3;
 // DECSET 1007 (alternate scroll mode): keeps native mouse selection & copy
@@ -23,6 +25,11 @@ const WHEEL_SCROLL_LINES = 3;
 // alternate screen into Up/Down arrow keys.
 const ENABLE_ALTERNATE_SCROLL = "\x1b[?1007h";
 const DISABLE_ALTERNATE_SCROLL = "\x1b[?1007l";
+
+export type ResumePickerState = {
+  sessions: SavedSessionSummary[];
+  currentSessionId?: string;
+};
 
 export type ChatUiState = {
   entries: ChatEntry[];
@@ -35,6 +42,8 @@ export type ChatUiState = {
   turnStartedAt: number | null;
   lastTurnSummary: string | null;
   pendingPermission: PermissionPromptRequest | null;
+  resumePicker: ResumePickerState | null;
+  sessionVersion: number;
 };
 
 export type ChatUiController = {
@@ -43,6 +52,12 @@ export type ChatUiController = {
   setState: (updater: (prev: ChatUiState) => ChatUiState) => void;
   appendEntry: (entry: Omit<ChatEntry, "id">) => string;
   updateEntry: (id: string, updater: (prev: ChatEntry) => ChatEntry) => void;
+  restoreSession: (snapshot: {
+    entries: ChatEntry[];
+    mode: CliMode;
+    model: string;
+    lastTurnSummary: string | null;
+  }) => void;
   setMode: (mode: CliMode) => void;
   setModel: (model: string) => void;
   setInterrupting: (interrupting: boolean) => void;
@@ -52,6 +67,11 @@ export type ChatUiController = {
     request: PermissionPromptRequest
   ) => Promise<PermissionPromptChoice>;
   resolvePermission: (choice: PermissionPromptChoice) => void;
+  requestResumeSelection: (
+    sessions: SavedSessionSummary[],
+    currentSessionId?: string
+  ) => Promise<SavedSessionSummary | null>;
+  resolveResumeSelection: (session: SavedSessionSummary | null) => void;
   exit: () => void;
 };
 
@@ -73,10 +93,13 @@ export function createChatController(initial: {
     turnStartedAt: null,
     lastTurnSummary: null,
     pendingPermission: null,
+    resumePicker: null,
+    sessionVersion: 0,
   };
 
   const listeners = new Set<(next: ChatUiState) => void>();
   let permissionResolver: ((choice: PermissionPromptChoice) => void) | null = null;
+  let resumeResolver: ((session: SavedSessionSummary | null) => void) | null = null;
   let cleanupPermissionAbort: (() => void) | null = null;
   let exitHandler: (() => void) | null = null;
 
@@ -117,6 +140,27 @@ export function createChatController(initial: {
         nextEntries[idx] = updated;
         return { ...prev, entries: nextEntries };
       });
+    },
+    restoreSession: (snapshot) => {
+      let maxNumericId = 0;
+      for (const entry of snapshot.entries) {
+        const parsed = Number.parseInt(entry.id, 10);
+        if (Number.isFinite(parsed) && parsed > maxNumericId) {
+          maxNumericId = parsed;
+        }
+      }
+      nextId = Math.max(nextId, maxNumericId + 1);
+      setState((prev) => ({
+        ...prev,
+        entries: snapshot.entries,
+        mode: snapshot.mode,
+        model: snapshot.model,
+        lastTurnSummary: snapshot.lastTurnSummary,
+        isRunning: false,
+        isInterrupting: false,
+        turnStartedAt: null,
+        sessionVersion: prev.sessionVersion + 1,
+      }));
     },
     setMode: (mode) => setState((prev) => ({ ...prev, mode })),
     setModel: (model) => setState((prev) => ({ ...prev, model })),
@@ -173,6 +217,27 @@ export function createChatController(initial: {
         prev.pendingPermission === null ? prev : { ...prev, pendingPermission: null }
       );
       resolve?.(choice);
+    },
+    requestResumeSelection: (sessions, currentSessionId) =>
+      new Promise<SavedSessionSummary | null>((resolve) => {
+        if (resumeResolver) {
+          const previous = resumeResolver;
+          resumeResolver = null;
+          previous(null);
+        }
+        resumeResolver = resolve;
+        setState((prev) => ({
+          ...prev,
+          resumePicker: { sessions, currentSessionId },
+        }));
+      }),
+    resolveResumeSelection: (session) => {
+      const resolve = resumeResolver;
+      resumeResolver = null;
+      setState((prev) =>
+        prev.resumePicker === null ? prev : { ...prev, resumePicker: null }
+      );
+      resolve?.(session);
     },
     exit: () => {
       exitHandler?.();
@@ -241,9 +306,17 @@ function ChatScreen({
     setScrollFromBottom((prev) => Math.min(prev, max));
   }, []);
 
+  useEffect(() => {
+    setScrollFromBottom(0);
+  }, [state.sessionVersion]);
+
   useInput((input, key) => {
     const current = controller.getState();
     const isCtrlC = key.ctrl && input.toLowerCase() === "c";
+
+    if (current.resumePicker) {
+      return;
+    }
 
     if (key.escape) {
       if (current.pendingPermission) {
@@ -325,7 +398,16 @@ function ChatScreen({
           rows: termRows,
           onResolve: controller.resolvePermission,
         })
-      : null,
+      : state.resumePicker
+        ? h(ChatResumePicker, {
+            sessions: state.resumePicker.sessions,
+            currentSessionId: state.resumePicker.currentSessionId,
+            cols,
+            rows: termRows,
+            onSelect: (session) => controller.resolveResumeSelection(session),
+            onCancel: () => controller.resolveResumeSelection(null),
+          })
+        : null,
     h(ChatPrompt, {
       cols,
       draft,
@@ -335,7 +417,7 @@ function ChatScreen({
       isInterrupting: state.isInterrupting,
       turnStartedAt: state.turnStartedAt,
       lastTurnSummary: state.lastTurnSummary,
-      disabled: state.pendingPermission !== null,
+      disabled: state.pendingPermission !== null || state.resumePicker !== null,
       onChange: setDraft,
       onSubmit: handleSubmit,
       onCycleMode,

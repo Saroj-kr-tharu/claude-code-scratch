@@ -1,10 +1,17 @@
-import type { Query } from "@anthropic-ai/claude-agent-sdk";
-import { createSession } from "../agent/create-session.js";
+import { createSession, type AgentSession } from "../agent/create-session.js";
 import {
   formatPartialToolInput,
   formatToolInput,
   parseSdkMessage,
 } from "../agent/message-handler.js";
+import {
+  countUserMessages,
+  createSessionDraft,
+  listSavedSessions,
+  loadSavedSession,
+  saveSession,
+  type SavedSession,
+} from "../agent/session-store.js";
 import { CLI_MODES, SLASH_COMMANDS } from "../config/constants.js";
 import {
   BASE_OPTIONS,
@@ -32,9 +39,12 @@ function formatDoneTime(date: Date): string {
 
 async function handleSlashCommand(
   line: string,
-  session: { query: Query; mode: CliMode },
+  session: AgentSession,
   ui: ChatUiController,
-  verbose: boolean
+  verbose: boolean,
+  actions: {
+    onResume: (idArg?: string) => Promise<void>;
+  }
 ): Promise<{ handled: boolean; exit?: boolean }> {
   const trimmed = line.trim();
 
@@ -48,6 +58,12 @@ async function handleSlashCommand(
 
   if (trimmed === "/exit") {
     return { handled: true, exit: true };
+  }
+
+  if (trimmed === "/resume" || trimmed.startsWith("/resume ")) {
+    const idArg = trimmed.slice("/resume".length).trim() || undefined;
+    await actions.onResume(idArg);
+    return { handled: true };
   }
 
   if (trimmed === "/context") {
@@ -91,14 +107,28 @@ async function handleSlashCommand(
 
 export async function startChat(options: ChatOptions = {}): Promise<void> {
   const { mode: initialMode = "agent", verbose = false } = options;
+  const cwd = process.cwd();
 
   const ui = createChatController({
     mode: initialMode,
     model: BASE_OPTIONS.model,
     effort: BASE_OPTIONS.effort,
+    cwd,
   });
 
-  const session = createSession(initialMode, (req) => ui.requestPermission(req));
+  const onPrompt = (req: Parameters<ChatUiController["requestPermission"]>[0]) =>
+    ui.requestPermission(req);
+
+  let session: AgentSession = createSession(initialMode, onPrompt);
+  let currentSession: SavedSession = createSessionDraft({
+    cwd,
+    mode: initialMode,
+    model: BASE_OPTIONS.model,
+  });
+  let hasPersisted = false;
+  let sessionGeneration = 0;
+  let saveChain: Promise<void> = Promise.resolve();
+  let closing = false;
 
   let turnStartedAt: number | null = null;
   let interrupting = false;
@@ -110,6 +140,46 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     { entryId: string; name: string; rawJson: string }
   >();
   const toolEntryByUseId = new Map<string, string>();
+
+  const saveCurrentSession = (summaryOverride?: string | null): Promise<void> => {
+    const run = async () => {
+      const state = ui.getState();
+      if (countUserMessages(state.entries) === 0) return;
+      const snapshot: SavedSession = {
+        ...currentSession,
+        mode: session.mode,
+        model: state.model,
+        lastTurnSummary:
+          summaryOverride !== undefined ? summaryOverride : state.lastTurnSummary,
+        entries: state.entries,
+      };
+      try {
+        const saved = await saveSession(snapshot);
+        if (currentSession.id === saved.id) {
+          currentSession = {
+            ...currentSession,
+            title: saved.title,
+            messageCount: saved.messageCount,
+            updatedAt: saved.updatedAt,
+            mode: saved.mode,
+            model: saved.model,
+            lastTurnSummary: saved.lastTurnSummary,
+            entries: saved.entries,
+          };
+          hasPersisted = true;
+        }
+      } catch (error) {
+        if (!closing) {
+          ui.appendEntry({
+            kind: "error",
+            text: `Failed to save chat: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
+      }
+    };
+    saveChain = saveChain.then(run, run);
+    return saveChain;
+  };
 
   const sealActiveText = () => {
     if (!activeTextEntryId) return;
@@ -152,9 +222,13 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     toolEntryByUseId.clear();
   };
 
-  const processing = (async () => {
+  const processSession = async (activeSession: AgentSession, gen: number) => {
+    const isStale = () => gen !== sessionGeneration;
+
     try {
-      for await (const message of session.query) {
+      for await (const message of activeSession.query) {
+        if (isStale()) break;
+
         if (verbose && message.type !== "stream_event") {
           ui.appendEntry({ kind: "system", text: `[${message.type}]` });
         }
@@ -164,6 +238,11 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
         switch (event.type) {
           case "init":
+            currentSession.sdkSessionId = event.sessionId;
+            currentSession.model = event.model;
+            if (!hasPersisted) {
+              currentSession.id = event.sessionId;
+            }
             ui.setModel(event.model);
             break;
           case "compact":
@@ -371,11 +450,13 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             turnStartedAt = null;
             resetTurnTracking();
             ui.finishTurn(summary);
+            void saveCurrentSession(summary);
             break;
           }
         }
       }
     } catch (error) {
+      if (isStale()) return;
       const wasInterrupted = interrupting;
       interrupting = false;
       sealActiveText();
@@ -392,7 +473,123 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         });
       }
     }
-  })();
+  };
+
+  let processing: Promise<void> = processSession(session, sessionGeneration);
+
+  const closeAgentSession = (target: AgentSession) => {
+    target.inputQueue.close();
+    target.query.close();
+  };
+
+  const resumeToSession = async (loaded: SavedSession) => {
+    await saveCurrentSession();
+
+    const previousSession = session;
+    sessionGeneration += 1;
+    const nextGen = sessionGeneration;
+
+    interrupting = false;
+    turnStartedAt = null;
+    resetTurnTracking();
+
+    closeAgentSession(previousSession);
+
+    currentSession = {
+      ...loaded,
+      entries: loaded.entries.slice(),
+    };
+    hasPersisted = true;
+
+    session = createSession(
+      loaded.mode,
+      onPrompt,
+      loaded.sdkSessionId ?? undefined
+    );
+
+    ui.restoreSession({
+      entries: loaded.entries,
+      mode: loaded.mode,
+      model: loaded.model,
+      lastTurnSummary: loaded.lastTurnSummary,
+    });
+
+    const shortId = (loaded.sdkSessionId ?? loaded.id).slice(0, 8);
+    ui.appendEntry({
+      kind: "system",
+      text: loaded.sdkSessionId
+        ? `Resumed "${loaded.title}" (${shortId}) · ${loaded.mode} mode`
+        : `Restored "${loaded.title}" (${shortId}) · ${loaded.mode} mode (model context starts fresh)`,
+    });
+
+    processing = processSession(session, nextGen);
+  };
+
+  const handleResume = async (idArg?: string) => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before resuming a chat.",
+      });
+      return;
+    }
+
+    if (idArg) {
+      try {
+        const loaded = await loadSavedSession(idArg, { cwd });
+        if (!loaded) {
+          ui.appendEntry({
+            kind: "error",
+            text: `No saved chat found matching "${idArg}".`,
+          });
+          return;
+        }
+        if (loaded.id === currentSession.id && hasPersisted) {
+          ui.appendEntry({ kind: "system", text: "Already in that session." });
+          return;
+        }
+        await resumeToSession(loaded);
+      } catch (error) {
+        ui.appendEntry({
+          kind: "error",
+          text: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
+
+    const sessions = await listSavedSessions({ cwd, limit: 50 });
+    if (sessions.length === 0) {
+      ui.appendEntry({
+        kind: "system",
+        text: "No saved chats found for this directory yet.",
+      });
+      return;
+    }
+
+    const selected = await ui.requestResumeSelection(
+      sessions,
+      hasPersisted ? currentSession.id : undefined
+    );
+    if (!selected) {
+      return;
+    }
+    if (selected.id === currentSession.id && hasPersisted) {
+      ui.appendEntry({ kind: "system", text: "Already in that session." });
+      return;
+    }
+
+    const loaded = await loadSavedSession(selected.id, { cwd });
+    if (!loaded) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Saved chat could not be loaded.",
+      });
+      return;
+    }
+
+    await resumeToSession(loaded);
+  };
 
   const interruptCurrentTurn = async () => {
     if (turnStartedAt === null || interrupting) return;
@@ -425,8 +622,11 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
   };
 
   const shutdown = () => {
-    session.inputQueue.close();
-    session.query.close();
+    closing = true;
+    if (ui.getState().resumePicker) {
+      ui.resolveResumeSelection(null);
+    }
+    closeAgentSession(session);
   };
 
   await runChatInk({
@@ -434,9 +634,12 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     onSubmit: async (line) => {
       ui.appendEntry({ kind: "user", text: line });
 
-      const slash = await handleSlashCommand(line, session, ui, verbose);
+      const slash = await handleSlashCommand(line, session, ui, verbose, {
+        onResume: handleResume,
+      });
       if (slash.handled) {
         if (slash.exit) {
+          await saveCurrentSession();
           shutdown();
           ui.exit();
         }
@@ -463,6 +666,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     onExit: shutdown,
   });
 
+  await saveCurrentSession();
   shutdown();
   await processing;
 }

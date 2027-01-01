@@ -56,6 +56,7 @@ ANTHROPIC_API_KEY=your-api-key
 | Command | What it does |
 | --- | --- |
 | `/mode agent\|ask\|plan` | Switches the permission mode |
+| `/resume [id]` | Lists and reopens a saved chat |
 | `/context` | Shows context window usage |
 | `/help` | Lists the commands |
 | `/exit` | Ends the chat |
@@ -79,7 +80,7 @@ src/
 - [ ] Permission prompts before edits and commands
 - [ ] Safety hooks for dangerous commands and `.env` files
 - [ ] Streaming output and diff preview
-- [ ] Session resume
+- [x] Session resume
 - [ ] Project memory, subagents and MCP support
 - [ ] Tests, a working build and a `codesathi` command
 
