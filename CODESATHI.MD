@@ -2,45 +2,75 @@
 
 ## Overview
 
-CodeSathi (`claude-code-scratch`): a learning CLI built on the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`). It offers one-shot prompts and an interactive Ink (React) chat with agent / ask / plan permission modes. Runtime: Node.js 18+ (ESM, `"type": "module"`), TypeScript (strict), pnpm (`packageManager: pnpm@12.31.0`).
+CodeSathi is an interactive, safety-focused terminal CLI for working with code, built on the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`). It is TypeScript (strict, ESM, NodeNext) running on Node.js 22+ with Ink 8 / React 19 for the full-screen UI, Commander for subcommands, and pnpm as the package manager (`pnpm@12.31.0`).
 
 ## Commands
 
-Verified in `package.json`:
+Run from the project root. Verified against `package.json`.
 
-- Install: `pnpm install`. Note: `pnpm-workspace.yaml` contains a placeholder (`allowBuilds: esbuild: set this to true or false`) that is not a valid setting; fix it before relying on installs.
-- Dev / run: `pnpm dev <subcommand>` (runs `tsx src/index.ts`). Subcommands: `chat [-m agent|ask|plan] [-v]`, `talk "<prompt>"`, `wakeup`, `doctor`, `banner`.
-- Build: **broken**. `"build": "tsx "` has no target and produces nothing.
-- Start: `pnpm start` runs `node dist/index.js`, but nothing produces `dist/`. Don't use until build is fixed.
-- Test: **none**. `"test"` only echoes an error and exits 1.
-- Lint / format / typecheck: **none configured**. No ESLint, Prettier, Biome, or `typescript` dependency. `tsconfig.json` exists (strict, NodeNext, `rootDir: src`), so `tsc --noEmit` is the only typecheck path, but `tsc` is not installed as a dependency.
+| Purpose | Command | Status |
+| --- | --- | --- |
+| Install | `pnpm install` | Works |
+| Run CLI (dev) | `pnpm dev <command>` (runs `tsx src/index.ts`) | Works — the only supported way to run |
+| Preflight check | `pnpm dev doctor` | Works |
+| Launch wizard | `pnpm dev wakeup` | Works |
+| Interactive chat | `pnpm dev chat [-m agent\|ask\|plan] [-v]` | Works |
+| One-shot prompt | `pnpm dev talk "<prompt>"` | Works |
+| Banner | `pnpm dev banner` | Works |
+| Build | `pnpm build` | **Broken** — script is `"tsx "` and produces no `dist/` |
+| Start | `pnpm start` | **Broken** — runs `node dist/index.js`, which is never built |
+| Test | `pnpm test` | **Placeholder** — echoes an error and exits 1 |
+| Lint / format | — | Not configured |
+| Typecheck | — | Not configured (no `typescript` package in `devDependencies`; `tsconfig.json` exists but has no script) |
 
 ## Project layout
 
-- `src/index.ts`: entry point; calls `createCli().parse(process.argv)`.
-- `src/cli.ts`: Commander program (`CodeSathi`) defining the subcommands above.
-- `src/commands/`: `chat.ts` (interactive session controller: slash commands, SDK stream handling, saving, `/init`, `/model`, `/resume`, `/cost`), `wake-up.ts` (banner → preflight → mode picker → chat).
-- `src/agent/`: `modes.ts` (`CliMode`, `BASE_OPTIONS`, `buildModeOptions`), `create-session.ts` (`query()` with an `InputQueue`), `run-query.ts` (one-shot), `permission.ts` (`canUseTool` prompts), `hooks.ts` (PreToolUse safety hooks), `file-mentions.ts` (`@path` mention extraction/validation), `project-memory.ts` (`CODESATHI.MD` discovery, sync loader, and `/init` prompt), `session-store.ts`, `models.ts`, `message-handler.ts`, `input-queue.ts`.
-- `src/ui/`: plain-terminal helpers (`banner.ts`, `spinner.ts`, `diff.ts`, `format.ts`); `src/ui/ink/` holds the Ink screens and components.
-- `src/config/`: `env.ts` (`requireApiKey`, loads `dotenv/config`), `constants.ts` (`CLI_MODES`, `SLASH_COMMANDS`).
+```
+src/
+├── index.ts            # Entry: createCli().parse(process.argv)
+├── cli.ts              # Commander program: banner, talk, wakeup, chat, doctor
+├── commands/
+│   ├── chat.ts         # Interactive session controller, slash commands, SDK stream loop
+│   └── wake-up.ts      # Banner → preflight → mode picker → chat
+├── agent/
+│   ├── modes.ts        # CliMode, BASE_OPTIONS (model, maxTurns, maxBudgetUsd, hooks), per-mode options
+│   ├── hooks.ts        # PreToolUse safety hooks (.env, destructive commands, delete prompts)
+│   ├── permission.ts   # canUseTool handler, session-scoped approvals, diffs
+│   ├── create-session.ts / run-query.ts  # Streaming session (chat) / one-shot query (talk)
+│   ├── project-memory.ts # CODESATHI.MD discovery, loader, /init prompt builder
+│   ├── file-mentions.ts  # @path parsing and validation (symlink/.env/boundary checks)
+│   ├── models.ts       # Model presets, aliases, custom claude-* IDs
+│   ├── session-store.ts  # Atomic JSON persistence in ~/.codesathi/sessions/
+│   └── message-handler.ts, input-queue.ts
+├── config/
+│   ├── env.ts          # dotenv loader (`dotenv/config`), requireApiKey(), environment checks
+│   └── constants.ts    # CLI_MODES, descriptions, SLASH_COMMANDS
+└── ui/
+    ├── banner.ts, diff.ts, format.ts, spinner.ts
+    └── ink/            # Ink screens/components, written as .ts using createElement
+```
+
+Entry point: `src/index.ts` → `src/cli.ts`. Main orchestration lives in `src/commands/chat.ts` and `src/agent/modes.ts`.
 
 ## Rules & conventions
 
-- **Modules**: ESM with `NodeNext`. Relative imports must include the `.js` extension (e.g. `from "./cli.js"`). Use `import type` for type-only imports.
-- **Typing**: `strict` is on. Exported functions have explicit return types. Prop and option objects use named `type` aliases (`ChatOptions`, `RunQueryOptions`, `ChatHeaderProps`).
-- **Naming**: files are kebab-case (`run-query.ts`). Functions are camelCase. Types and components are PascalCase. Constants are UPPER_SNAKE (`CLI_MODES`, `BASE_OPTIONS`).
-- **Ink UI is `.ts`, not `.tsx`**: there is no JSX. Components use `createElement as h` from `react` and Ink primitives (`Box`, `Text`). Don't introduce `.tsx` or JSX without changing the build setup.
-- **Errors**: throw `Error` with a clear message (`requireApiKey`). CLI actions let errors surface. Interactive chat turns them into UI entries (`ui.appendEntry({ kind: "error", ... })`) instead of crashing.
-- **Modes**: `agent` uses `permissionMode: "default"` with `canUseTool` prompts. `ask` uses `dontAsk` and `plan` uses `plan`; both restrict tools to read-only (`READ_TOOLS`) and block write and shell tools (`BLOCKED_WRITE_TOOLS`). Add new tools to the correct list.
-- **Permissions**: "always allow" is session-scoped only (`destination: "session"`) and is never persisted to settings. Delete commands are never auto-allowed.
-- **Formatting**: no formatter is configured. Double quotes and semicolons are the norm. Indentation is mixed (2 spaces in `agent/` and `commands/chat.ts`, 4 in `cli.ts`, `run-query.ts`, `constants.ts`); match the file you are editing.
+- **Modules**: ESM (`"type": "module"`), `module`/`moduleResolution` = `NodeNext`. All relative imports carry a `.js` extension (e.g., `import { createCli } from "./cli.js"`). Use `import type` for type-only imports.
+- **Typing**: `strict: true`, target `ES2022`, `rootDir: src`, `outDir: dist`. Exported functions declare explicit return types (see `project-memory.ts`, `modes.ts`) and use named `type` aliases for options/props (e.g., `ProjectMemoryStatus`, `EnvCheck`).
+- **Ink UI has no JSX**: files in `src/ui/ink/` are `.ts` and build elements with `createElement as h` from `react`, using Ink primitives (`Box`, `Text`).
+- **Naming**: kebab-case filenames, camelCase functions, PascalCase types/components, UPPER_SNAKE_CASE constants.
+- **Modes map to SDK permission modes** (`cliModeToPermissionMode` in `modes.ts`): `agent` → `default` (approval prompts), `ask` → `dontAsk` + read-only tools, `plan` → `plan` + read-only tools. Read tools: `Read, Glob, Grep, WebSearch, WebFetch`. Blocked write tools: `Edit, MultiEdit, Write, NotebookEdit, Bash, PowerShell`.
+- **Error handling**: CLI action handlers throw clear `Error`s; the interactive chat catches runtime errors and shows them in the transcript instead of crashing.
+- **Project memory**: `CODESATHI.MD` is appended to the system prompt for new sessions via `buildProjectMemoryAppend`. Keep it concrete and repo-specific.
 
 ## Constraints & gotchas
 
-- **Secrets**: never read, print, or copy `.env` files. The PreToolUse hook denies `Read`/`Edit`/`Write`/`Grep`/`Glob` and shell commands that touch `.env*` files, except `.env.example`, `.env.sample`, `.env.template`, and `.env.dist`. The app needs `ANTHROPIC_API_KEY`. `requireApiKey()` refers to a `.env.example` that is **not present** in the repo.
-- **Dangerous commands are blocked** by the hook (`rm -r` on root/home/wildcard paths, `mkfs`, `dd if=`, `shutdown`, `curl | sh`, `git push --force`, `git reset --hard`, `git clean -f`, and similar). Delete commands (`rm`, `del`, `Remove-Item`, `git rm`, `rimraf`, etc.) require user confirmation.
-- **Budget and turns**: `BASE_OPTIONS` sets `maxBudgetUsd: 2.0` per conversation and `maxTurns: 25`. Default model is the alias `haiku`, effort `medium`. Change these in `src/agent/modes.ts` only.
-- **Suspicious dependency**: `devDependencies` contains `"typecript": "0.0.1-security"`. It is a misspelling of `typescript` and is not a TypeScript compiler. Don't treat it as one, and consider removing it.
-- **Package metadata mismatch**: `"main": "src/index.js"` points at a file that doesn't exist. The program name (`CodeSathi`) differs from the package name.
-- **Gitignored files**: `.gitignore` excludes `pnpm-lock.yaml` and `pnpm-workspace.yaml`, so they are not tracked. Don't rely on them being committed.
-- **Project memory**: `/init` creates or updates `CODESATHI.MD` at the project root through the agent in agent mode. If `CODESATHI.MD` already exists (or `CLAUDE.md` / `.claude/CLAUDE.md` exist), `/init` reads them first to preserve rules and keep guidance consistent. New sessions load `CODESATHI.MD` into the system prompt via `buildProjectMemoryAppend` in `src/agent/modes.ts` (and project SDK settings load via `settingSources: ["project"]`). Run `/clear` to apply changes to an existing chat.
+- **Never read or commit `.env`** (it exists at the root and holds `ANTHROPIC_API_KEY`). `.env*` files are blocked by the safety hooks and `@` mentions; `.env.example` does not exist yet.
+- **Safety hooks are protected**: `src/agent/hooks.ts` (`createSafetyHooks`, `PreToolUse` matcher with `onFailure: "block"`) and the approval flow in `permission.ts` are core guardrails. Changes there need explicit review and tests-by-hand, since no automated tests exist.
+- **Budget/turn caps** live in `BASE_OPTIONS` (`maxTurns: 25`, `maxBudgetUsd: 2.0`). Don't raise them silently.
+- **Mode switching gap**: `/mode` and `Shift+Tab` change only the SDK `permissionMode`, not `allowedTools`/`disallowedTools`. For strict read-only enforcement, launch with `pnpm dev chat -m ask` or `-m plan`.
+- **`requireApiKey()` error text** tells users to copy `.env.example`, which is missing.
+- **Node version mismatch**: `doctor` and `getEnvironmentChecks()` enforce Node `>= 18`, but `@inquirer/prompts@10` requires Node `22.22.2+`, `24.15.0+`, or `26.0.0+`. Prefer the higher floor when testing.
+- **`talk` options**: `talk` forwards `opts.verbose` but Commander does not declare `-v`/`-m` on it.
+- **Broken package metadata**: `main` points to `src/index.js` (not built); `devDependencies` has a misspelled `"typecript": "0.0.1-security"` entry instead of `typescript`. Don't rely on it; fix only when asked.
+- **`pnpm-workspace.yaml`** contains a placeholder (`allowBuilds: esbuild: set this to true or false`), and `pnpm-workspace.yaml` / `pnpm-lock.yaml` are listed in `.gitignore`. Don't edit these as part of unrelated work.
+- Full list of known gaps is in `readme.md` ("Known Limitations" and "Roadmap").

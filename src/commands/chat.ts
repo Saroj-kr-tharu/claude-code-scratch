@@ -176,10 +176,11 @@ async function handleSlashCommand(
   line: string,
   session: AgentSession,
   ui: ChatUiController,
-  verbose: boolean,
+  _verbose: boolean,
   actions: {
     onResume: (idArg?: string) => Promise<void>;
     onClear: () => Promise<void>;
+    onMode: (modeArg?: string) => Promise<void>;
     onModel: (modelArg?: string) => Promise<void>;
     onCost: () => void;
     onInit: (notes?: string) => Promise<void>;
@@ -240,26 +241,9 @@ async function handleSlashCommand(
     return { handled: true };
   }
 
-  if (trimmed.startsWith("/mode")) {
-    const modeArg = trimmed.split(/\s+/)[1];
-    if (!modeArg) {
-      ui.appendEntry({ kind: "error", text: "Usage: /mode agent|ask|plan" });
-      return { handled: true };
-    }
-    const newMode = parseCliMode(modeArg);
-    if (!newMode) {
-      ui.appendEntry({ kind: "error", text: `Unknown mode: ${modeArg}` });
-      return { handled: true };
-    }
-    await session.query.setPermissionMode(cliModeToPermissionMode(newMode));
-    session.mode = newMode;
-    ui.setMode(newMode);
-    ui.appendEntry({
-      kind: "system",
-      text: verbose
-        ? `Mode switched to ${newMode} (${cliModeToPermissionMode(newMode)})`
-        : `Mode switched to ${newMode}`,
-    });
+  if (trimmed === "/mode" || trimmed.startsWith("/mode ")) {
+    const modeArg = trimmed.slice("/mode".length).trim() || undefined;
+    await actions.onMode(modeArg);
     return { handled: true };
   }
 
@@ -735,6 +719,39 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     processing = processSession(session, nextGen);
   };
 
+  const handleMode = async (modeArg?: string) => {
+    const selectedMode = modeArg
+      ? parseCliMode(modeArg)
+      : await ui.requestModeSelection(CLI_MODES, session.mode);
+
+    if (!modeArg && !selectedMode) {
+      return;
+    }
+
+    if (!selectedMode) {
+      ui.appendEntry({ kind: "error", text: `Unknown mode: ${modeArg}` });
+      return;
+    }
+
+    if (selectedMode === session.mode) {
+      ui.appendEntry({
+        kind: "system",
+        text: `Already in ${session.mode} mode.`,
+      });
+      return;
+    }
+
+    await session.query.setPermissionMode(cliModeToPermissionMode(selectedMode));
+    session.mode = selectedMode;
+    ui.setMode(selectedMode);
+    ui.appendEntry({
+      kind: "system",
+      text: verbose
+        ? `Mode switched to ${selectedMode} (${cliModeToPermissionMode(selectedMode)})`
+        : `Mode switched to ${selectedMode}`,
+    });
+  };
+
   const handleModel = async (modelArg?: string) => {
     if (turnStartedAt !== null) {
       ui.appendEntry({
@@ -1036,6 +1053,9 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     if (ui.getState().resumePicker) {
       ui.resolveResumeSelection(null);
     }
+    if (ui.getState().modePicker) {
+      ui.resolveModeSelection(null);
+    }
     if (ui.getState().modelPicker) {
       ui.resolveModelSelection(null);
     }
@@ -1050,6 +1070,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       const slash = await handleSlashCommand(line, session, ui, verbose, {
         onResume: handleResume,
         onClear: handleClear,
+        onMode: handleMode,
         onModel: handleModel,
         onCost: handleCost,
         onInit: handleInit,

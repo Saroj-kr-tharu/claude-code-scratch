@@ -17,6 +17,7 @@ import type {
 } from "./permission.js";
 import { ChatHeader } from "./chat-header.js";
 import { ChatMessages, type ChatEntry } from "./chat-messages.js";
+import { ChatModePicker } from "./chat-mode-picker.js";
 import { ChatModelPicker } from "./chat-model-picker.js";
 import { ChatPermissionPrompt } from "./chat-permission-prompt.js";
 import { ChatPrompt } from "./chat-prompt.js";
@@ -42,6 +43,11 @@ export type ResumePickerState = {
   currentSessionId?: string;
 };
 
+export type ModePickerState = {
+  modes: readonly CliMode[];
+  currentMode: CliMode;
+};
+
 export type ModelPickerState = {
   models: ModelOption[];
   currentModel: string;
@@ -59,6 +65,7 @@ export type ChatUiState = {
   lastTurnSummary: string | null;
   pendingPermission: PermissionPromptRequest | null;
   resumePicker: ResumePickerState | null;
+  modePicker: ModePickerState | null;
   modelPicker: ModelPickerState | null;
   sessionVersion: number;
 };
@@ -67,7 +74,11 @@ export type ChatUiController = {
   getState: () => ChatUiState;
   subscribe: (listener: (state: ChatUiState) => void) => () => void;
   setState: (updater: (prev: ChatUiState) => ChatUiState) => void;
-  appendEntry: (entry: Omit<ChatEntry, "id">) => string;
+  appendEntry: (
+    entry: {
+      [K in ChatEntry["kind"]]: Omit<Extract<ChatEntry, { kind: K }>, "id">;
+    }[ChatEntry["kind"]]
+  ) => string;
   updateEntry: (id: string, updater: (prev: ChatEntry) => ChatEntry) => void;
   restoreSession: (snapshot: {
     entries: ChatEntry[];
@@ -89,6 +100,11 @@ export type ChatUiController = {
     currentSessionId?: string
   ) => Promise<SavedSessionSummary | null>;
   resolveResumeSelection: (session: SavedSessionSummary | null) => void;
+  requestModeSelection: (
+    modes: readonly CliMode[],
+    currentMode: CliMode
+  ) => Promise<CliMode | null>;
+  resolveModeSelection: (mode: CliMode | null) => void;
   requestModelSelection: (
     models: ModelOption[],
     currentModel: string
@@ -116,6 +132,7 @@ export function createChatController(initial: {
     lastTurnSummary: null,
     pendingPermission: null,
     resumePicker: null,
+    modePicker: null,
     modelPicker: null,
     sessionVersion: 0,
   };
@@ -123,6 +140,7 @@ export function createChatController(initial: {
   const listeners = new Set<(next: ChatUiState) => void>();
   let permissionResolver: ((choice: PermissionPromptChoice) => void) | null = null;
   let resumeResolver: ((session: SavedSessionSummary | null) => void) | null = null;
+  let modeResolver: ((mode: CliMode | null) => void) | null = null;
   let modelResolver: ((model: ModelOption | null) => void) | null = null;
   let cleanupPermissionAbort: (() => void) | null = null;
   let exitHandler: (() => void) | null = null;
@@ -263,6 +281,27 @@ export function createChatController(initial: {
       );
       resolve?.(session);
     },
+    requestModeSelection: (modes, currentMode) =>
+      new Promise<CliMode | null>((resolve) => {
+        if (modeResolver) {
+          const previous = modeResolver;
+          modeResolver = null;
+          previous(null);
+        }
+        modeResolver = resolve;
+        setState((prev) => ({
+          ...prev,
+          modePicker: { modes, currentMode },
+        }));
+      }),
+    resolveModeSelection: (mode) => {
+      const resolve = modeResolver;
+      modeResolver = null;
+      setState((prev) =>
+        prev.modePicker === null ? prev : { ...prev, modePicker: null }
+      );
+      resolve?.(mode);
+    },
     requestModelSelection: (models, currentModel) =>
       new Promise<ModelOption | null>((resolve) => {
         if (modelResolver) {
@@ -328,6 +367,7 @@ function ChatScreen({
   const isSlashMenuOpen =
     state.pendingPermission === null &&
     state.resumePicker === null &&
+    state.modePicker === null &&
     state.modelPicker === null &&
     !slashDismissed &&
     slashMatches.length > 0;
@@ -380,7 +420,7 @@ function ChatScreen({
     const current = controller.getState();
     const isCtrlC = key.ctrl && input.toLowerCase() === "c";
 
-    if (current.resumePicker || current.modelPicker) {
+    if (current.resumePicker || current.modePicker || current.modelPicker) {
       return;
     }
 
@@ -538,16 +578,25 @@ function ChatScreen({
             onSelect: (session) => controller.resolveResumeSelection(session),
             onCancel: () => controller.resolveResumeSelection(null),
           })
-        : state.modelPicker
-          ? h(ChatModelPicker, {
-              models: state.modelPicker.models,
-              currentModel: state.modelPicker.currentModel,
+        : state.modePicker
+          ? h(ChatModePicker, {
+              modes: state.modePicker.modes,
+              currentMode: state.modePicker.currentMode,
               cols,
               rows: termRows,
-              onSelect: (model) => controller.resolveModelSelection(model),
-              onCancel: () => controller.resolveModelSelection(null),
+              onSelect: (mode) => controller.resolveModeSelection(mode),
+              onCancel: () => controller.resolveModeSelection(null),
             })
-          : null,
+          : state.modelPicker
+            ? h(ChatModelPicker, {
+                models: state.modelPicker.models,
+                currentModel: state.modelPicker.currentModel,
+                cols,
+                rows: termRows,
+                onSelect: (model) => controller.resolveModelSelection(model),
+                onCancel: () => controller.resolveModelSelection(null),
+              })
+            : null,
     h(ChatPrompt, {
       cols,
       draft,
@@ -560,6 +609,7 @@ function ChatScreen({
       disabled:
         state.pendingPermission !== null ||
         state.resumePicker !== null ||
+        state.modePicker !== null ||
         state.modelPicker !== null,
       onChange: handleDraftChange,
       onSubmit: handleSubmit,
