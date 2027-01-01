@@ -57,6 +57,7 @@ ANTHROPIC_API_KEY=your-api-key
 | --- | --- |
 | `/mode agent\|ask\|plan` | Switches the permission mode |
 | `/model [name]` | Switches the Claude model (e.g. `Fable 5.2`, `Opus 5.6`, `Sonnet 5.6`, `Haiku 5.5`) |
+| `/init [notes]` | Creates or updates `CODESATHI.MD` with the project's rules |
 | `/clear` | Starts a fresh conversation (keeps your files) |
 | `/cost` | Shows session cost and token usage in USD |
 | `/resume [id]` | Lists and reopens a saved chat |

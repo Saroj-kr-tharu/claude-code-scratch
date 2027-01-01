@@ -2,6 +2,7 @@ import type { Options, PermissionMode } from "@anthropic-ai/claude-agent-sdk";
 import { PermissionPromptHandler } from "../ui/ink/permission.js";
 import { createPermissionHandler } from "./permission.js";
 import { createSafetyHooks } from "./hooks.js";
+import { buildProjectMemoryAppend } from "./project-memory.js";
 // import {
 //   createPermissionHandler,
 //   type PermissionPromptHandler,
@@ -42,18 +43,33 @@ export function cliModeToPermissionMode(mode: CliMode): PermissionMode {
 
 export function buildModeOptions(
   mode: CliMode,
-  onPrompt?: PermissionPromptHandler
+  onPrompt?: PermissionPromptHandler,
+  cwd: string = process.cwd()
 ): Options {
+  const memoryAppend = buildProjectMemoryAppend(cwd);
+  const systemPromptOption: Partial<Pick<Options, "systemPrompt">> =
+    memoryAppend
+      ? {
+          systemPrompt: {
+            type: "preset",
+            preset: "claude_code",
+            append: memoryAppend,
+          },
+        }
+      : {};
+
   switch (mode) {
     case "agent":
       return {
         ...BASE_OPTIONS,
+        ...systemPromptOption,
         permissionMode: "default" satisfies PermissionMode,
         canUseTool: createPermissionHandler(onPrompt),
       };
     case "ask":
       return {
         ...BASE_OPTIONS,
+        ...systemPromptOption,
         permissionMode: "dontAsk" satisfies PermissionMode,
         allowedTools: [...READ_TOOLS],
         disallowedTools: [...BLOCKED_WRITE_TOOLS],
@@ -61,6 +77,7 @@ export function buildModeOptions(
     case "plan":
       return {
         ...BASE_OPTIONS,
+        ...systemPromptOption,
         permissionMode: "plan" satisfies PermissionMode,
         allowedTools: [...READ_TOOLS],
         disallowedTools: [...BLOCKED_WRITE_TOOLS],

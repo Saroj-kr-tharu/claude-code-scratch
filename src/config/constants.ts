@@ -29,6 +29,7 @@ export const MODE_SYMBOLS: Record<CliMode, string> = {
 export const SLASH_COMMANDS = [
     { command: "/mode agent|ask|plan", description: "Switch permission mode mid-session" },
     { command: "/model [name]", description: "Switch Claude model (Fable 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5)" },
+    { command: "/init [notes]", description: "Create or update CODESATHI.MD with project rules" },
     { command: "/clear", description: "Start a fresh conversation (keeps your files)" },
     { command: "/cost", description: "Show session cost and token usage in USD" },
     { command: "/resume [id]", description: "List and reopen a saved chat" },

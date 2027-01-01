@@ -20,6 +20,13 @@ import {
   saveSession,
   type SavedSession,
 } from "../agent/session-store.js";
+import {
+  buildInitPrompt,
+  findExistingMemoryFiles,
+  getProjectMemoryStatus,
+  PROJECT_MEMORY_FILE,
+  type ProjectMemoryStatus,
+} from "../agent/project-memory.js";
 import { CLI_MODES, SLASH_COMMANDS } from "../config/constants.js";
 import {
   BASE_OPTIONS,
@@ -170,6 +177,7 @@ async function handleSlashCommand(
     onClear: () => Promise<void>;
     onModel: (modelArg?: string) => Promise<void>;
     onCost: () => void;
+    onInit: (notes?: string) => Promise<void>;
   }
 ): Promise<{ handled: boolean; exit?: boolean }> {
   const trimmed = line.trim();
@@ -193,6 +201,12 @@ async function handleSlashCommand(
 
   if (trimmed === "/cost") {
     actions.onCost();
+    return { handled: true };
+  }
+
+  if (trimmed === "/init" || trimmed.startsWith("/init ")) {
+    const notes = trimmed.slice("/init".length).trim() || undefined;
+    await actions.onInit(notes);
     return { handled: true };
   }
 
@@ -250,6 +264,7 @@ async function handleSlashCommand(
 export async function startChat(options: ChatOptions = {}): Promise<void> {
   const { mode: initialMode = "agent", verbose = false } = options;
   const cwd = process.cwd();
+  const canWriteFiles = initialMode === "agent";
 
   const ui = createChatController({
     mode: initialMode,
@@ -276,6 +291,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
   let turnStartedAt: number | null = null;
   let interrupting = false;
+  let pendingInitBaseline: ProjectMemoryStatus | null = null;
   let activeTextEntryId: string | null = null;
   let sawTextStreamInMessage = false;
   let sawAnyTextInTurn = false;
@@ -574,6 +590,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
           }
           case "result": {
             const wasInterrupted = interrupting;
+            const initBaseline = pendingInitBaseline;
+            pendingInitBaseline = null;
             interrupting = false;
             sealActiveText();
             finalizePendingTools(!event.ok, wasInterrupted);
@@ -597,6 +615,25 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
             } else if (!event.ok) {
               ui.appendEntry({ kind: "error", text: `Stopped: ${event.subtype}` });
             }
+            if (initBaseline && !wasInterrupted && event.ok) {
+              const after = await getProjectMemoryStatus(cwd);
+              if (isStale()) break;
+              if (!initBaseline.exists && after.exists) {
+                ui.appendEntry({
+                  kind: "system",
+                  text: `Saved project memory to ${PROJECT_MEMORY_FILE} — loads automatically in new chats (run /clear to apply now).`,
+                });
+              } else if (
+                initBaseline.exists &&
+                after.exists &&
+                after.mtimeMs !== initBaseline.mtimeMs
+              ) {
+                ui.appendEntry({
+                  kind: "system",
+                  text: `Updated project memory in ${PROJECT_MEMORY_FILE} — loads automatically in new chats (run /clear to apply now).`,
+                });
+              }
+            }
             turnStartedAt = null;
             resetTurnTracking();
             ui.finishTurn(summary);
@@ -608,6 +645,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     } catch (error) {
       if (isStale()) return;
       const wasInterrupted = interrupting;
+      pendingInitBaseline = null;
       interrupting = false;
       sealActiveText();
       finalizePendingTools(true, wasInterrupted);
@@ -661,6 +699,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     const nextGen = sessionGeneration;
 
     interrupting = false;
+    pendingInitBaseline = null;
     turnStartedAt = null;
     resetTurnTracking();
     archiveAndResetConversationCost();
@@ -763,6 +802,60 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     });
   };
 
+  const sendPromptTurn = (prompt: string) => {
+    if (turnStartedAt !== null) return;
+    interrupting = false;
+    turnStartedAt = Date.now();
+    resetTurnTracking();
+    ui.startTurn();
+    session.inputQueue.push(prompt);
+  };
+
+  const handleInit = async (notes?: string) => {
+    if (turnStartedAt !== null) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before running /init.",
+      });
+      return;
+    }
+
+    if (!canWriteFiles) {
+      ui.appendEntry({
+        kind: "error",
+        text: `/init needs write access to create ${PROJECT_MEMORY_FILE}. Start chat in agent mode (pnpm dev chat).`,
+      });
+      return;
+    }
+
+    if (session.mode !== "agent") {
+      ui.appendEntry({
+        kind: "error",
+        text: `/init needs agent mode to write ${PROJECT_MEMORY_FILE}. Switch with /mode agent (or Shift+Tab) and try again.`,
+      });
+      return;
+    }
+
+    const baseline = await getProjectMemoryStatus(cwd);
+    const existingMemoryFiles = await findExistingMemoryFiles(cwd);
+    if (turnStartedAt !== null) return;
+
+    const prompt = buildInitPrompt({
+      rootExists: baseline.exists,
+      existingMemoryFiles,
+      extraNotes: notes,
+    });
+
+    pendingInitBaseline = baseline;
+    ui.appendEntry({
+      kind: "system",
+      text: baseline.exists
+        ? `Initializing project memory — inspecting this repo to update ${PROJECT_MEMORY_FILE}…`
+        : `Initializing project memory — inspecting this repo to create ${PROJECT_MEMORY_FILE}…`,
+    });
+    sendPromptTurn(prompt);
+  };
+
   const resumeToSession = async (loaded: SavedSession) => {
     await saveCurrentSession();
 
@@ -771,6 +864,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     const nextGen = sessionGeneration;
 
     interrupting = false;
+    pendingInitBaseline = null;
     turnStartedAt = null;
     resetTurnTracking();
     archiveAndResetConversationCost();
@@ -894,6 +988,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         return;
       }
       interrupting = false;
+      pendingInitBaseline = null;
       finalizePendingTools(true, true);
       resetTurnTracking();
       turnStartedAt = null;
@@ -926,6 +1021,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         onClear: handleClear,
         onModel: handleModel,
         onCost: handleCost,
+        onInit: handleInit,
       });
       if (slash.handled) {
         if (slash.exit) {
@@ -936,12 +1032,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         return;
       }
 
-      if (turnStartedAt !== null) return;
-      interrupting = false;
-      turnStartedAt = Date.now();
-      resetTurnTracking();
-      ui.startTurn();
-      session.inputQueue.push(line);
+      sendPromptTurn(line);
     },
     onCycleMode: async () => {
       const idx = CLI_MODES.indexOf(session.mode);
