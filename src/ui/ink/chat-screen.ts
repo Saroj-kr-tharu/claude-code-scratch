@@ -38,11 +38,6 @@ import {
 } from "./chat-slash-menu.js";
 
 const WHEEL_SCROLL_LINES = 3;
-// DECSET 1007 (alternate scroll mode): keeps native mouse selection & copy
-// working without holding Shift, while translating wheel scrolls in the
-// alternate screen into Up/Down arrow keys.
-const ENABLE_ALTERNATE_SCROLL = "\x1b[?1007h";
-const DISABLE_ALTERNATE_SCROLL = "\x1b[?1007l";
 
 export type ResumePickerState = {
   sessions: SavedSessionSummary[];
@@ -479,23 +474,6 @@ function ChatScreen({
     return controller.subscribe(setState);
   }, [controller, exit]);
 
-  useEffect(() => {
-    if (!process.stdout.isTTY || !process.stdin.isTTY) return;
-    process.stdout.write(ENABLE_ALTERNATE_SCROLL);
-    const disable = () => {
-      try {
-        process.stdout.write(DISABLE_ALTERNATE_SCROLL);
-      } catch {
-        // Ignore write errors during teardown
-      }
-    };
-    process.once("exit", disable);
-    return () => {
-      process.removeListener("exit", disable);
-      disable();
-    };
-  }, []);
-
   const handleMaxScrollChange = useCallback((max: number) => {
     maxScrollRef.current = max;
     setScrollFromBottom((prev) => Math.min(prev, max));
@@ -547,14 +525,14 @@ function ChatScreen({
       return;
     }
 
-    if (!current.pendingPermission && !isSlashMenuOpen && key.upArrow) {
+    if (key.ctrl && key.upArrow) {
       setScrollFromBottom((prev) =>
         Math.min(maxScrollRef.current, prev + WHEEL_SCROLL_LINES)
       );
       return;
     }
 
-    if (!current.pendingPermission && !isSlashMenuOpen && key.downArrow) {
+    if (key.ctrl && key.downArrow) {
       setScrollFromBottom((prev) => Math.max(0, prev - WHEEL_SCROLL_LINES));
       return;
     }
@@ -752,20 +730,10 @@ export async function runChatInk(params: {
   onInterrupt: () => void;
   onExit: () => void;
 }): Promise<void> {
-  try {
-    const instance = render(h(ChatScreen, params), {
-      alternateScreen: true,
-      exitOnCtrlC: false,
-    });
+  const instance = render(h(ChatScreen, params), {
+    alternateScreen: true,
+    exitOnCtrlC: false,
+  });
 
-    await instance.waitUntilExit();
-  } finally {
-    if (process.stdout.isTTY) {
-      try {
-        process.stdout.write(DISABLE_ALTERNATE_SCROLL);
-      } catch {
-        // Ignore write errors during shutdown
-      }
-    }
-  }
+  await instance.waitUntilExit();
 }
