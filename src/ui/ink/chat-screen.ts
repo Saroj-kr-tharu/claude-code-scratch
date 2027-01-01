@@ -2,6 +2,7 @@ import {
   createElement as h,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactElement,
@@ -20,6 +21,14 @@ import { ChatModelPicker } from "./chat-model-picker.js";
 import { ChatPermissionPrompt } from "./chat-permission-prompt.js";
 import { ChatPrompt } from "./chat-prompt.js";
 import { ChatResumePicker } from "./chat-resume-picker.js";
+import {
+  commandHasArg,
+  commandRequiresArg,
+  filterSlashCommands,
+  getSlashCommandBase,
+  getSlashMenuWindowStart,
+  MAX_VISIBLE_SLASH_COMMANDS,
+} from "./chat-slash-menu.js";
 
 const WHEEL_SCROLL_LINES = 3;
 // DECSET 1007 (alternate scroll mode): keeps native mouse selection & copy
@@ -309,8 +318,29 @@ function ChatScreen({
 
   const [state, setState] = useState<ChatUiState>(() => controller.getState());
   const [draft, setDraft] = useState("");
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashSelected, setSlashSelected] = useState(0);
+  const [slashWindowStart, setSlashWindowStart] = useState(0);
   const [scrollFromBottom, setScrollFromBottom] = useState(0);
   const maxScrollRef = useRef(0);
+
+  const slashMatches = useMemo(() => filterSlashCommands(draft), [draft]);
+  const isSlashMenuOpen =
+    state.pendingPermission === null &&
+    state.resumePicker === null &&
+    state.modelPicker === null &&
+    !slashDismissed &&
+    slashMatches.length > 0;
+  const safeSlashSelected =
+    slashMatches.length > 0
+      ? Math.max(0, Math.min(slashSelected, slashMatches.length - 1))
+      : 0;
+  const safeSlashWindowStart = getSlashMenuWindowStart({
+    selected: safeSlashSelected,
+    currentWindowStart: slashWindowStart,
+    total: slashMatches.length,
+    maxVisible: MAX_VISIBLE_SLASH_COMMANDS,
+  });
 
   useEffect(() => {
     const ctrl = controller as ChatUiController & {
@@ -355,6 +385,9 @@ function ChatScreen({
     }
 
     if (key.escape) {
+      if (isSlashMenuOpen) {
+        return;
+      }
       if (current.pendingPermission) {
         controller.resolvePermission("deny");
         return;
@@ -379,14 +412,14 @@ function ChatScreen({
       return;
     }
 
-    if (!current.pendingPermission && key.upArrow) {
+    if (!current.pendingPermission && !isSlashMenuOpen && key.upArrow) {
       setScrollFromBottom((prev) =>
         Math.min(maxScrollRef.current, prev + WHEEL_SCROLL_LINES)
       );
       return;
     }
 
-    if (!current.pendingPermission && key.downArrow) {
+    if (!current.pendingPermission && !isSlashMenuOpen && key.downArrow) {
       setScrollFromBottom((prev) => Math.max(0, prev - WHEEL_SCROLL_LINES));
       return;
     }
@@ -411,10 +444,72 @@ function ChatScreen({
   const handleSubmit = useCallback(
     (line: string) => {
       setScrollFromBottom(0);
+      setSlashDismissed(false);
+      setSlashSelected(0);
+      setSlashWindowStart(0);
       onSubmit(line);
     },
     [onSubmit]
   );
+
+  const handleDraftChange = useCallback((next: string) => {
+    setDraft(next);
+    setSlashDismissed(false);
+    setSlashSelected(0);
+    setSlashWindowStart(0);
+  }, []);
+
+  const handleSlashMove = useCallback(
+    (delta: -1 | 1) => {
+      const total = slashMatches.length;
+      if (total === 0) return;
+      const currentSelected = Math.max(0, Math.min(slashSelected, total - 1));
+      const nextSelected = (currentSelected + delta + total) % total;
+      setSlashSelected(nextSelected);
+      setSlashWindowStart((prev) =>
+        getSlashMenuWindowStart({
+          selected: nextSelected,
+          currentWindowStart: prev,
+          total,
+          maxVisible: MAX_VISIBLE_SLASH_COMMANDS,
+        })
+      );
+    },
+    [slashMatches.length, slashSelected]
+  );
+
+  const handleSlashComplete = useCallback(() => {
+    const selected = slashMatches[safeSlashSelected];
+    if (!selected) return;
+    const base = getSlashCommandBase(selected.command);
+    setDraft(commandHasArg(selected.command) ? `${base} ` : base);
+    setSlashDismissed(false);
+    setSlashSelected(0);
+    setSlashWindowStart(0);
+  }, [slashMatches, safeSlashSelected]);
+
+  const handleSlashAccept = useCallback(() => {
+    const selected = slashMatches[safeSlashSelected];
+    if (!selected) return;
+    const base = getSlashCommandBase(selected.command);
+    if (commandRequiresArg(selected.command)) {
+      setDraft(`${base} `);
+      setSlashDismissed(false);
+      setSlashSelected(0);
+      setSlashWindowStart(0);
+      return;
+    }
+    setDraft("");
+    setSlashDismissed(false);
+    setSlashSelected(0);
+    setSlashWindowStart(0);
+    setScrollFromBottom(0);
+    onSubmit(base);
+  }, [slashMatches, safeSlashSelected, onSubmit]);
+
+  const handleSlashDismiss = useCallback(() => {
+    setSlashDismissed(true);
+  }, []);
 
   return h(
     Box,
@@ -466,9 +561,17 @@ function ChatScreen({
         state.pendingPermission !== null ||
         state.resumePicker !== null ||
         state.modelPicker !== null,
-      onChange: setDraft,
+      onChange: handleDraftChange,
       onSubmit: handleSubmit,
       onCycleMode,
+      slashCommands: slashMatches,
+      slashMenuOpen: isSlashMenuOpen,
+      slashSelectedIndex: safeSlashSelected,
+      slashWindowStart: safeSlashWindowStart,
+      onSlashMove: handleSlashMove,
+      onSlashComplete: handleSlashComplete,
+      onSlashAccept: handleSlashAccept,
+      onSlashDismiss: handleSlashDismiss,
     })
   );
 }
