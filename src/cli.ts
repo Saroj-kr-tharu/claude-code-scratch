@@ -1,8 +1,13 @@
 import { Command } from "commander";
 import { printBanner } from "./ui/banner.js";
 import { ensureNodeVersion } from "./config/env.js";
-import { getKeyringLabel, resolveApiKey } from "./config/credentials.js";
-import { ensureApiKeyInteractive, promptForLogin, runLogout } from "./commands/auth.js";
+import { promptForLogin, runLogout } from "./commands/auth.js";
+import {
+    ensureSetupInteractive,
+    formatSetupSummary,
+    getSetupStatus,
+    runSetupCommand,
+} from "./commands/setup.js";
 import chalk from "chalk";
 import { runQuery } from "./agent/run-query.js";
 import { CliMode, parseCliMode } from "./agent/modes.js";
@@ -25,6 +30,24 @@ export function createCli() {
         .name("CodeSathi")
         .version("1.0.0")
         .description("Learn the Claude Agent SDK through CLI")
+        .action(async () => {
+            const status = getSetupStatus();
+            if (!status.complete && process.stdin.isTTY && process.stdout.isTTY) {
+                await ensureSetupInteractive({ printHeader: true });
+                console.log(
+                    chalk.dim('Next: run "pnpm dev wakeup" or "pnpm dev chat" to start.')
+                );
+                return;
+            }
+            program.outputHelp();
+        });
+
+    program.command("setup")
+        .description("Check setup status and configure username, API key, and theme")
+        .option("-f, --force", "Re-run setup even if already configured", false)
+        .action(async (opts: { force: boolean }) => {
+            await runSetupCommand({ printHeader: true, force: opts.force });
+        });
 
     program.command("banner")
         .description("Show the banner")
@@ -63,8 +86,8 @@ export function createCli() {
         .description("Send one shot prompt to the agent")
         .argument("<prompt>", "The prompt to send to the agent ")
         .action(async (prompt: string, opts: { verbose?: boolean }) => {
-            const resolved = await ensureApiKeyInteractive();
-            await runQuery(prompt, { verbose: opts.verbose, apiKey: resolved.apiKey });
+            const setup = await ensureSetupInteractive();
+            await runQuery(prompt, { verbose: opts.verbose, apiKey: setup.apiKey });
         })
 
     program
@@ -80,12 +103,12 @@ export function createCli() {
         .option("-v, --verbose", "Show agent loop message types", false)
         .action(
             async ( opts: { mode: string, verbose: boolean }) => {
-                const resolved = await ensureApiKeyInteractive();
+                const setup = await ensureSetupInteractive();
                 await startChat({
                     mode: parseMode(opts.mode), 
                     verbose: opts.verbose,
-                    username: resolved.username,
-                    apiKey: resolved.apiKey,
+                    username: setup.username,
+                    apiKey: setup.apiKey,
                 })
             }
         )
@@ -95,25 +118,17 @@ export function createCli() {
         .description("Check environment is ready")
         .action(async () => {
             const version = await ensureNodeVersion();
-            const resolved = resolveApiKey();
-            if (!resolved) {
-                throw new Error(
-                    `ANTHROPIC_API_KEY is not set. Run "pnpm dev login" to save it securely in ${getKeyringLabel()}.`
-                );
-            }
+            const status = getSetupStatus();
 
             console.log(chalk.green(`✔ Node.js ${version} (>= 18)`));
-            console.log(
-                chalk.green(
-                    `✔ Anthropic API Key is set (${
-                        resolved.source === "keyring"
-                            ? `saved in ${resolved.storageLabel}`
-                            : "environment"
-                    })`
-                )
-            );
-            if (resolved.username) {
-                console.log(chalk.green(`✔ Logged in as ${resolved.username}`));
+            for (const line of formatSetupSummary(status)) {
+                console.log(line);
+            }
+
+            if (!status.complete) {
+                throw new Error(
+                    `Setup is incomplete (missing: ${status.missing.join(", ")}). Run "pnpm dev setup" to finish setup.`
+                );
             }
         })
 

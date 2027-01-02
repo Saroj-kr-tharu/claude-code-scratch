@@ -67,8 +67,17 @@ export type ThemePickerState = {
   currentTheme: ThemeName;
 };
 
+export type LoginPromptOptions = {
+  title?: string;
+  allowEmptyApiKey?: boolean;
+  existingKeyMask?: string;
+};
+
 export type LoginPromptState = {
   initialUsername: string | null;
+  title?: string;
+  allowEmptyApiKey?: boolean;
+  existingKeyMask?: string;
 };
 
 export type ChatUiState = {
@@ -153,7 +162,8 @@ export type ChatUiController = {
   ) => Promise<ThemeName | null>;
   resolveThemeSelection: (theme: ThemeName | null) => void;
   requestLogin: (
-    initialUsername?: string | null
+    initialUsername?: string | null,
+    options?: LoginPromptOptions
   ) => Promise<LoginCredentialsInput | null>;
   resolveLogin: (credentials: LoginCredentialsInput | null) => void;
   exit: () => void;
@@ -437,7 +447,7 @@ export function createChatController(initial: {
       );
       resolve?.(theme);
     },
-    requestLogin: (initialUsername = null) =>
+    requestLogin: (initialUsername = null, options) =>
       new Promise<LoginCredentialsInput | null>((resolve) => {
         if (loginResolver) {
           const previous = loginResolver;
@@ -447,7 +457,12 @@ export function createChatController(initial: {
         loginResolver = resolve;
         setState((prev) => ({
           ...prev,
-          loginPrompt: { initialUsername },
+          loginPrompt: {
+            initialUsername,
+            title: options?.title,
+            allowEmptyApiKey: options?.allowEmptyApiKey,
+            existingKeyMask: options?.existingKeyMask,
+          },
         }));
       }),
     resolveLogin: (credentials) => {
@@ -768,6 +783,9 @@ function ChatScreen({
                 : state.loginPrompt
                   ? h(ChatLoginPrompt, {
                       initialUsername: state.loginPrompt.initialUsername,
+                      title: state.loginPrompt.title,
+                      allowEmptyApiKey: state.loginPrompt.allowEmptyApiKey,
+                      existingKeyMask: state.loginPrompt.existingKeyMask,
                       cols,
                       onSubmit: (credentials) => controller.resolveLogin(credentials),
                       onCancel: () => controller.resolveLogin(null),

@@ -49,9 +49,16 @@ import { CLI_MODES, EFFORT_LEVELS, SLASH_COMMANDS } from "../config/constants.js
 import {
   clearCredentials,
   getKeyringLabel,
+  maskApiKey,
   readUsernameSync,
   saveCredentials,
+  saveUsername,
 } from "../config/credentials.js";
+import { ensureNodeVersion } from "../config/env.js";
+import {
+  formatPlainSetupSummary,
+  getSetupStatus,
+} from "./setup.js";
 import {
   BASE_OPTIONS,
   cliModeToPermissionMode,
@@ -206,6 +213,8 @@ function formatDoneTime(date: Date): string {
 
 const EXACT_SLASH_COMMANDS = new Set([
   "/help",
+  "/setup",
+  "/doctor",
   "/exit",
   "/login",
   "/logout",
@@ -249,6 +258,8 @@ async function handleSlashCommand(
     onUndo: (undoArg?: string) => Promise<void>;
     onCost: () => void;
     onInit: (notes?: string) => Promise<void>;
+    onSetup: () => Promise<void>;
+    onDoctor: () => Promise<void>;
     onLogin: () => Promise<void>;
     onLogout: () => Promise<void>;
   }
@@ -265,6 +276,16 @@ async function handleSlashCommand(
 
   if (trimmed === "/exit") {
     return { handled: true, exit: true };
+  }
+
+  if (trimmed === "/setup") {
+    await actions.onSetup();
+    return { handled: true };
+  }
+
+  if (trimmed === "/doctor") {
+    await actions.onDoctor();
+    return { handled: true };
   }
 
   if (trimmed === "/login") {
@@ -1330,6 +1351,148 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     });
   };
 
+  const applyActiveCredentials = (username: string, apiKey: string) => {
+    const previousSession = session;
+    const nextGen = ++sessionGeneration;
+    activeApiKey = apiKey;
+    loggedOut = false;
+    ui.setUsername(username);
+    ui.setLoggedOut(false);
+
+    closeAgentSession(previousSession);
+    session = createSession(
+      previousSession.mode,
+      onPrompt,
+      currentSession.sdkSessionId ?? undefined,
+      activeModel,
+      undoStore,
+      activeEffort,
+      activeApiKey,
+      trustedFolder
+    );
+    processing = processSession(session, nextGen);
+  };
+
+  const handleSetup = async () => {
+    if (isTurnBusy()) {
+      ui.appendEntry({
+        kind: "error",
+        text: "Finish or interrupt the current turn before running /setup.",
+      });
+      return;
+    }
+
+    const status = getSetupStatus();
+    const existingKey = status.apiKey;
+    const currentTheme = getThemeName();
+
+    const credentials = await ui.requestLogin(
+      status.username ?? ui.getState().username,
+      {
+        title: "✳ CodeSathi Setup",
+        allowEmptyApiKey: Boolean(existingKey),
+        existingKeyMask: existingKey ? maskApiKey(existingKey.apiKey) : undefined,
+      }
+    );
+    if (!credentials) {
+      ui.appendEntry({ kind: "system", text: "Setup cancelled." });
+      return;
+    }
+
+    const selectedTheme = await ui.requestThemeSelection(
+      THEME_NAMES,
+      status.theme ?? currentTheme
+    );
+    if (!selectedTheme) {
+      setTheme(currentTheme);
+      ui.setTheme(currentTheme);
+      ui.appendEntry({ kind: "system", text: "Setup cancelled." });
+      return;
+    }
+
+    try {
+      const enteredKey = credentials.apiKey.trim();
+      let finalUsername: string;
+      let finalApiKey: string;
+      let apiKeySourceLabel: string;
+
+      if (enteredKey) {
+        const saved = await saveCredentials(credentials.username, enteredKey);
+        finalUsername = saved.username;
+        finalApiKey = saved.apiKey;
+        apiKeySourceLabel = `saved in ${saved.storageLabel}`;
+        applyActiveCredentials(finalUsername, finalApiKey);
+      } else if (existingKey) {
+        finalUsername = await saveUsername(credentials.username);
+        finalApiKey = existingKey.apiKey;
+        apiKeySourceLabel =
+          existingKey.source === "keyring"
+            ? `saved in ${existingKey.storageLabel}`
+            : "environment";
+        if (loggedOut) {
+          applyActiveCredentials(finalUsername, finalApiKey);
+        } else {
+          ui.setUsername(finalUsername);
+        }
+      } else {
+        throw new Error("Anthropic API key is required to complete setup.");
+      }
+
+      await saveTheme(selectedTheme);
+      setTheme(selectedTheme);
+      ui.setTheme(selectedTheme);
+
+      ui.appendEntry({
+        kind: "system",
+        text: [
+          "Setup complete!",
+          `  Username: ${finalUsername}`,
+          `  API key:  ${maskApiKey(finalApiKey)} (${apiKeySourceLabel})`,
+          `  Theme:    ${THEME_LABELS[selectedTheme]}`,
+        ].join("\n"),
+      });
+    } catch (error) {
+      ui.appendEntry({
+        kind: "error",
+        text: `Failed to save setup: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  };
+
+  const handleDoctor = async () => {
+    const lines = ["CodeSathi Doctor:"];
+    let nodeOk = false;
+
+    try {
+      const version = await ensureNodeVersion();
+      nodeOk = true;
+      lines.push(`  ✔ Node.js ${version} (>= 18)`);
+    } catch (error) {
+      lines.push(
+        `  ✗ Node.js: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+
+    const status = getSetupStatus();
+    for (const line of formatPlainSetupSummary(status)) {
+      lines.push(`  ${line}`);
+    }
+
+    lines.push("");
+    if (nodeOk && status.complete) {
+      lines.push("All checks passed — CodeSathi is ready.");
+      ui.appendEntry({ kind: "system", text: lines.join("\n") });
+    } else if (!status.complete) {
+      lines.push(
+        `Setup is incomplete (missing: ${status.missing.join(", ")}). Run /setup to finish setup.`
+      );
+      ui.appendEntry({ kind: "error", text: lines.join("\n") });
+    } else {
+      lines.push("Environment check failed — please upgrade Node.js to 18+.");
+      ui.appendEntry({ kind: "error", text: lines.join("\n") });
+    }
+  };
+
   const handleLogin = async () => {
     if (isTurnBusy()) {
       ui.appendEntry({
@@ -1347,25 +1510,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
     try {
       const saved = await saveCredentials(credentials.username, credentials.apiKey);
-      const previousSession = session;
-      const nextGen = ++sessionGeneration;
-      activeApiKey = saved.apiKey;
-      loggedOut = false;
-      ui.setUsername(saved.username);
-      ui.setLoggedOut(false);
-
-      closeAgentSession(previousSession);
-      session = createSession(
-        previousSession.mode,
-        onPrompt,
-        currentSession.sdkSessionId ?? undefined,
-        activeModel,
-        undoStore,
-        activeEffort,
-        activeApiKey,
-        trustedFolder
-      );
-      processing = processSession(session, nextGen);
+      applyActiveCredentials(saved.username, saved.apiKey);
 
       ui.appendEntry({
         kind: "system",
@@ -1851,6 +1996,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
           }
           await handleInit(notes);
         },
+        onSetup: handleSetup,
+        onDoctor: handleDoctor,
         onLogin: handleLogin,
         onLogout: handleLogout,
       });

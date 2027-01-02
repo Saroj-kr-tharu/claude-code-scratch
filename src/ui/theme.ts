@@ -151,9 +151,9 @@ function isThemeConfigFile(value: unknown): value is ThemeConfigFile {
   );
 }
 
-export function loadSavedThemeSync(
+export function readSavedThemeSync(
   filePath: string = getThemeConfigPath()
-): ThemeName {
+): ThemeName | null {
   try {
     const raw = fs.readFileSync(filePath, "utf8");
     const parsed: unknown = JSON.parse(raw);
@@ -161,9 +161,15 @@ export function loadSavedThemeSync(
       return parsed.theme;
     }
   } catch {
-    // Missing or unreadable theme file falls back to the default theme.
+    // Missing or unreadable theme file.
   }
-  return DEFAULT_THEME;
+  return null;
+}
+
+export function loadSavedThemeSync(
+  filePath: string = getThemeConfigPath()
+): ThemeName {
+  return readSavedThemeSync(filePath) ?? DEFAULT_THEME;
 }
 
 export function initThemeFromDisk(

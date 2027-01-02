@@ -7,12 +7,13 @@ import {
   type CredentialOptions,
   type ResolvedApiKey,
 } from "./credentials.js";
+import { THEME_LABELS, getThemeName } from "../ui/theme.js";
 
 export function requireApiKey(options?: CredentialOptions): string {
   const resolved = resolveApiKey(options);
   if (!resolved) {
     throw new Error(
-      `Missing ANTHROPIC_API_KEY. Run "pnpm dev login" (or "pnpm dev wakeup") to set up your username and API key securely in ${getKeyringLabel()}.`
+      `Missing ANTHROPIC_API_KEY. Run "pnpm dev setup" (or "pnpm dev wakeup") to set up your username, API key, and theme securely in ${getKeyringLabel()}.`
     );
   }
   return resolved.apiKey;
@@ -62,6 +63,8 @@ export async function getEnvironmentChecks(
   if (resolved?.username) {
     checks.push({ ok: true, label: "Account", detail: resolved.username });
   }
+
+  checks.push({ ok: true, label: "Theme", detail: THEME_LABELS[getThemeName()] });
 
   return checks;
 }

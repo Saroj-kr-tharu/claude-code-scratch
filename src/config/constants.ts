@@ -63,6 +63,8 @@ export const SLASH_COMMANDS = [
     { command: "/cost", description: "Show session cost and token usage in USD" },
     { command: "/resume [id]", description: "List and reopen a saved chat" },
     { command: "/help", description: "Show slash commands" },
+    { command: "/setup", description: "Configure username, API key, and theme" },
+    { command: "/doctor", description: "Check Node.js, username, API key, and theme setup" },
     { command: "/context", description: "Show context window usage" },
     { command: "/login", description: "Log in with username and API key" },
     { command: "/logout", description: "Log out and remove saved API key" },

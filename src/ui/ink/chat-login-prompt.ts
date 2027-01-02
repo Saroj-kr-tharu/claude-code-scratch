@@ -14,6 +14,9 @@ export type LoginCredentialsInput = {
 
 export type ChatLoginPromptProps = {
   initialUsername?: string | null;
+  title?: string;
+  allowEmptyApiKey?: boolean;
+  existingKeyMask?: string;
   cols?: number;
   onSubmit: (credentials: LoginCredentialsInput) => void;
   onCancel: () => void;
@@ -28,6 +31,9 @@ function sanitizeInputChunk(raw: string): string {
 
 export function ChatLoginPrompt({
   initialUsername,
+  title = "✳ Login to CodeSathi",
+  allowEmptyApiKey = false,
+  existingKeyMask,
   cols = 80,
   onSubmit,
   onCancel,
@@ -57,6 +63,12 @@ export function ChatLoginPrompt({
         }
         setError(null);
         setStep("apiKey");
+        return;
+      }
+
+      if (allowEmptyApiKey && apiKey.trim() === "") {
+        setError(null);
+        onSubmit({ username: username.trim(), apiKey: "" });
         return;
       }
 
@@ -116,7 +128,7 @@ export function ChatLoginPrompt({
       h(
         Text,
         { wrap: "truncate-end" },
-        h(Text, { color: theme.accent, bold: true }, "✳ Login to CodeSathi"),
+        h(Text, { color: theme.accent, bold: true }, title),
         h(Text, { color: theme.muted }, `  · saves securely to ${storageLabel}`)
       )
     ),
@@ -138,7 +150,11 @@ export function ChatLoginPrompt({
           { flexDirection: "row" },
           h(Text, { color: theme.accent }, "❯ "),
           h(Text, { bold: true, color: theme.text }, "API key:  "),
-          h(Text, { color: theme.text }, maskedKey),
+          h(
+            Text,
+            { color: apiKey ? theme.text : theme.muted },
+            maskedKey || (allowEmptyApiKey && existingKeyMask ? `(keep ${existingKeyMask})` : "")
+          ),
           h(Text, { color: theme.accent }, "▌")
         )
       : null,
@@ -150,7 +166,9 @@ export function ChatLoginPrompt({
       { color: theme.muted, wrap: "truncate-end" },
       step === "username"
         ? "Enter to continue · Esc to cancel"
-        : "Paste or type key (hidden) · Enter to save · Esc to cancel"
+        : allowEmptyApiKey && existingKeyMask
+          ? "Leave blank to keep existing key, or paste a new key · Enter to continue · Esc to cancel"
+          : "Paste or type key (hidden) · Enter to save · Esc to cancel"
     )
   );
 }
