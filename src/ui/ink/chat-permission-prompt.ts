@@ -118,8 +118,13 @@ export function ChatPermissionPrompt({
   const options: { label: string; value: PermissionPromptChoice }[] = [
     { label: "Yes", value: "allow" },
     { label: "No", value: "deny" },
-    { label: `Always allow ${request.toolName} (this session)`, value: "always" },
   ];
+  if (request.canAlwaysAllow !== false) {
+    options.push({
+      label: `Always allow ${request.toolName} (this session)`,
+      value: "always",
+    });
+  }
 
   const [selected, setSelected] = useState(0);
 

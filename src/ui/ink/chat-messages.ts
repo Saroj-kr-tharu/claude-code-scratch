@@ -24,6 +24,7 @@ export type ChatEntry =
       status: ToolEntryStatus;
     }
   | { id: string; kind: "system"; text: string }
+  | { id: string; kind: "warning"; text: string }
   | { id: string; kind: "error"; text: string };
 
 function stripInlineMarkdown(text: string): string {
@@ -613,6 +614,12 @@ export function ChatMessages({
               Box,
               { key: entry.id, flexShrink: 0, marginBottom: 1, paddingLeft: 1 },
               h(Text, { color: theme.muted, wrap: "wrap" }, entry.text)
+            );
+          case "warning":
+            return h(
+              Box,
+              { key: entry.id, flexShrink: 0, marginBottom: 1, paddingLeft: 1 },
+              h(Text, { color: theme.warning, wrap: "wrap" }, entry.text)
             );
           case "error":
             return h(

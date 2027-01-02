@@ -8,7 +8,7 @@ import chalk from "chalk";
 import { buildDiffPreview, formatDiffAnsi, type DiffPreview } from "../ui/diff.js";
 import { startSpinner, stopSpinner } from "../ui/spinner.js";
 import { PermissionPromptChoice, PermissionPromptHandler } from "../ui/ink/permission.js";
-import { matchDeleteCommand } from "./hooks.js";
+import { matchDeleteCommand, SHELL_TOOLS } from "./hooks.js";
 
 type PermissionChoice = "allow" | "deny" | "always";
 
@@ -77,11 +77,15 @@ export function createPermissionHandler(
   const alwaysAllowedTools = new Set<string>();
 
   return async (toolName, input, options): Promise<PermissionResult> => {
+    const isShellTool = SHELL_TOOLS.has(toolName);
     const isDeleteCmd =
-      (toolName === "Bash" || toolName === "PowerShell") &&
+      isShellTool &&
       matchDeleteCommand(String(input.command ?? "")) !== null;
+    // Never allow session-wide blanket approval for shell or delete commands.
+    // Shell commands are always OS-sandboxed and require per-command approval.
+    const canAlwaysAllow = !isShellTool && !isDeleteCmd;
 
-    if (!isDeleteCmd && alwaysAllowedTools.has(toolName)) {
+    if (canAlwaysAllow && alwaysAllowedTools.has(toolName)) {
       return { behavior: "allow" };
     }
     if (!PROMPT_TOOLS.has(toolName)) {
@@ -89,7 +93,7 @@ export function createPermissionHandler(
     }
 
     return withPromptLock(async () => {
-      if (!isDeleteCmd && alwaysAllowedTools.has(toolName)) {
+      if (canAlwaysAllow && alwaysAllowedTools.has(toolName)) {
         return { behavior: "allow" };
       }
       if (options.signal.aborted) {
@@ -110,6 +114,7 @@ export function createPermissionHandler(
           title: header,
           preview,
           diff,
+          canAlwaysAllow,
           signal: options.signal,
         });
       } else {
@@ -121,7 +126,7 @@ export function createPermissionHandler(
             { name: "Yes", value: "allow" },
             { name: "No", value: "deny" },
           ];
-          if (!isDeleteCmd) {
+          if (canAlwaysAllow) {
             choices.push({
               name: `Always allow ${toolName} (this session)`,
               value: "always",
@@ -144,8 +149,8 @@ export function createPermissionHandler(
 
       if (choice === "allow") return { behavior: "allow" };
       if (choice === "always") {
-        // Never persist session-wide allow when prompted for a delete command
-        if (isDeleteCmd) {
+        // Never persist session-wide allow for shell or delete commands
+        if (!canAlwaysAllow) {
           return { behavior: "allow" };
         }
         alwaysAllowedTools.add(toolName);

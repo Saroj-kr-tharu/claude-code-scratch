@@ -36,7 +36,8 @@ src/
 │   └── auth.ts         # login / logout flows
 ├── agent/
 │   ├── modes.ts        # CliMode, BASE_OPTIONS (model, maxTurns, maxBudgetUsd, hooks), per-mode options
-│   ├── hooks.ts        # PreToolUse safety hooks (.env, destructive commands, delete prompts)
+│   ├── sandbox.ts      # OS sandbox config (fail-closed, .env & credential denies)
+│   ├── hooks.ts        # Secondary PreToolUse safety hooks (.env/globs, wrappers, destructive cmds)
 │   ├── undo-store.ts   # Pre-edit file checkpoints for /undo; merged into hooks via mergeHooks
 │   ├── permission.ts   # canUseTool handler, session-scoped approvals, diffs
 │   ├── create-session.ts / run-query.ts  # Streaming session (chat) / one-shot query (talk)
@@ -70,7 +71,7 @@ Entry point: `src/index.ts` → `src/cli.ts`. Main orchestration lives in `src/c
 ## Constraints & gotchas
 
 - **Never read or commit `.env`** (it exists at the root and holds `ANTHROPIC_API_KEY`). `.env*` files are blocked by the safety hooks and `@` mentions. Safe templates (`.env.example`, etc.) are allowed by the hooks, but `.env.example` does not exist in the repo yet.
-- **Safety hooks are protected**: `src/agent/hooks.ts` (`createSafetyHooks`, `PreToolUse` matcher with `onFailure: "block"`), the `mergeHooks` wiring in `modes.ts`, and the approval flow in `permission.ts` are core guardrails. Changes there need explicit review and manual testing, since there are no automated tests.
+- **Safety guardrails are protected**: `src/agent/sandbox.ts` (`buildSandboxSettings`, fail-closed OS sandbox on macOS/Linux/WSL with warned fallback on Windows in `agent` mode), `src/agent/hooks.ts` (`createSafetyHooks`, secondary `PreToolUse` matcher with `onFailure: "block"`), the `mergeHooks` wiring in `modes.ts`, and the approval flow in `permission.ts` (no blanket `Always allow` for `Bash`/`PowerShell` or delete commands) are core guardrails. Changes there need explicit review and manual testing, since there are no automated tests.
 - **`/undo` checkpoints**: `undo-store.ts` snapshots files before edits. `/undo --force` overwrites manual changes made since the checkpoint, so don't use it casually.
 - **Budget/turn caps** live in `BASE_OPTIONS` (`maxTurns: 25`, `maxBudgetUsd: 2.0`). Don't raise them silently.
 - **Mode switching gap**: `/mode` and `Shift+Tab` change only the SDK `permissionMode`, not `allowedTools`/`disallowedTools`. For strict read-only enforcement, launch with `pnpm dev chat -m ask` or `-m plan`.

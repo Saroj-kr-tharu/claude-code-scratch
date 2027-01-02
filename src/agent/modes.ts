@@ -10,6 +10,7 @@ import { getActiveApiKey, stripApiKeyFromEnv } from "../config/credentials.js";
 import { createPermissionHandler } from "./permission.js";
 import { createSafetyHooks } from "./hooks.js";
 import { buildProjectMemoryAppend } from "./project-memory.js";
+import { buildSandboxSettings } from "./sandbox.js";
 import { mergeHooks } from "./undo-store.js";
 // import {
 //   createPermissionHandler,
@@ -34,6 +35,12 @@ export const BASE_OPTIONS = {
   maxBudgetUsd: 2.0,
   effort: "medium" as const,
   settingSources: ["project"] as Options["settingSources"],
+  settings: {
+    permissions: {
+      disableBypassPermissionsMode: "disable" as const,
+      blockWritesOutsideWorkingDirectories: true,
+    },
+  },
   includePartialMessages: true,
   hooks: createSafetyHooks(),
 };
@@ -98,6 +105,7 @@ export function buildModeOptions(
         ...systemPromptOption,
         env,
         hooks,
+        sandbox: buildSandboxSettings(cwd),
         permissionMode: "default" satisfies PermissionMode,
         canUseTool: createPermissionHandler(onPrompt),
       };

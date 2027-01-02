@@ -7,6 +7,7 @@ import {
 } from "./file-mentions.js";
 import { createMessageHandler } from "./message-handler.js";
 import { buildModeOptions, CliMode } from "./modes.js";
+import { getSandboxFallbackWarning } from "./sandbox.js";
 
 
 export type RunQueryOptions = {
@@ -26,6 +27,12 @@ export async function runQuery(prompt: string, options: RunQueryOptions={}) {
         }
         if (mentions.attached.length > 0) {
             console.log(chalk.dim(formatAttachedMentionsNote(mentions.attached)));
+        }
+        if (mode === "agent") {
+            const sandboxWarning = getSandboxFallbackWarning();
+            if (sandboxWarning) {
+                console.warn(chalk.bold.yellow(`⚠ ${sandboxWarning}`));
+            }
         }
         const onMessage = createMessageHandler({ verbose });
         for await (const message of query({

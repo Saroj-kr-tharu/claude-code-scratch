@@ -58,6 +58,7 @@ import {
   parseEffortLevel,
   type CliMode,
 } from "../agent/modes.js";
+import { getSandboxFallbackWarning } from "../agent/sandbox.js";
 import {
   createChatController,
   runChatInk,
@@ -379,6 +380,15 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     activeEffort,
     activeApiKey
   );
+  let shownSandboxFallbackWarning = false;
+  const maybeWarnSandboxFallback = (mode: CliMode) => {
+    if (mode !== "agent" || shownSandboxFallbackWarning) return;
+    const warning = getSandboxFallbackWarning();
+    if (!warning) return;
+    shownSandboxFallbackWarning = true;
+    ui.appendEntry({ kind: "warning", text: `⚠ ${warning}` });
+  };
+  maybeWarnSandboxFallback(initialMode);
   let loggedOut = false;
   let currentSession: SavedSession = createSessionDraft({
     cwd,
@@ -990,6 +1000,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       activeApiKey
     );
     ui.setMode(nextMode);
+    maybeWarnSandboxFallback(nextMode);
     processing = processSession(session, nextGen);
   };
 

@@ -7,6 +7,7 @@ export type PermissionPromptRequest = {
   title: string;
   preview: string;
   diff?: DiffPreview;
+  canAlwaysAllow?: boolean;
   signal: AbortSignal;
 };
 

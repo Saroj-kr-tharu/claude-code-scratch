@@ -66,11 +66,12 @@ CodeSathi applies multiple layers of protection by default, though you should st
 
 | Layer | Behavior |
 | --- | --- |
-| **Interactive Approvals** | In `agent` mode (`permissionMode: "default"`), `Edit`, `MultiEdit`, `Write`, `NotebookEdit`, `Bash`, and `PowerShell` require explicit approval (`Yes`, `No`, or session-only `Always allow`). |
-| **Session-Scoped Rules** | Selecting `Always allow` uses `destination: "session"` and is never written to persistent settings files. |
+| **OS Sandbox (Primary)** | In `agent` mode, shell commands run inside the Claude Agent SDK OS sandbox (`enabled: true`, `allowUnsandboxedCommands: false`, `autoAllowBashIfSandboxed: false`). On macOS/Linux/WSL, `failIfUnavailable: true` enforces fail-closed isolation. On Windows, `failIfUnavailable: false` allows startup when the Windows sandbox is unavailable, with a CodeSathi warning notice. Protected `.env*` files are denied for both read and write via `filesystem` and `credentials.files`, `ANTHROPIC_API_KEY` is denied via `credentials.envVars`, and `credentials.preset: "standard"` blocks default credential stores. Inline `settings.permissions` also sets `disableBypassPermissionsMode: "disable"` and `blockWritesOutsideWorkingDirectories: true`. |
+| **Interactive Approvals** | In `agent` mode (`permissionMode: "default"`), `Edit`, `MultiEdit`, `Write`, `NotebookEdit`, `Bash`, and `PowerShell` require explicit approval. `Always allow` is only offered for non-shell file edit tools (`destination: "session"`), never for `Bash`, `PowerShell`, or delete commands. |
+| **Session-Scoped Rules** | Selecting `Always allow` (for file edit tools only) uses `destination: "session"` and is never written to persistent settings files. |
 | **Delete Confirmation** | Delete commands (`rm`, `rmdir`, `del`, `erase`, `Remove-Item`, `git rm`, `rimraf`, `find -delete`, etc.) always prompt for confirmation and are never auto-allowed by session rules. |
-| **Dangerous Command Blocking** | `PreToolUse` hook denies destructive patterns including recursive deletes on root/home/current/parent/wildcard paths, `mkfs`, `fdisk`, `diskpart`, `format <drive>:`, `dd if=`, fork bombs, power/shutdown commands, piped remote execution (`curl \| sh`, `irm \| iex`), `chmod -R 777` on broad paths, `git push --force` / `-f` (allows `--force-with-lease`), `git reset --hard`, and `git clean -f`. |
-| **`.env` Protection** | `Read`, `Edit`, `MultiEdit`, `Write`, `NotebookEdit`, `Glob`, `Grep`, `Bash`, `PowerShell`, and `@path` mentions deny access to `.env` and `.env.*` files. Safe templates (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`) remain allowed. |
+| **Dangerous Command Blocking (Secondary)** | `PreToolUse` hook acts as a second defense-in-depth layer behind the OS sandbox: it expands shell wrappers (`bash -c`, `sh -c`, `eval`, `pwsh -Command`, `cmd /c`, `$(...)`, backticks), handles full binary paths and prefixes (`/bin/rm`, `sudo`, `command`, `env`), and denies destructive patterns including recursive deletes on broad/root/home paths, `mkfs`, `fdisk`, `diskpart`, `format <drive>:`, `dd if=`, fork bombs, power/shutdown commands, piped remote execution (`curl \| sh`, `irm \| iex`), `chmod -R 777` on broad paths, `git push --force` / `-f` / `+refspec` (allows `--force-with-lease`), `git reset --hard`, and `git clean -f`. |
+| **`.env` Protection** | `Read`, `Edit`, `MultiEdit`, `Write`, `NotebookEdit`, `Glob`, `Grep`, `Bash`, `PowerShell`, and `@path` mentions deny access to `.env` and `.env.*` files (plus shell globs matching `.env*` such as `.e*`, `.[e]nv`, `*.env`, `.*`). Safe templates (`.env.example`, `.env.sample`, `.env.template`, `.env.dist`) remain allowed. |
 | **Workspace Boundary** | `@path` mentions resolve symlinks via `realpath` and reject any file pointing outside the current project directory. |
 | **Credential Storage** | `login` / `/login` saves your API key in the OS keyring (macOS Keychain, Windows Credential Manager, or Linux Secret Service) under service `codesathi` / account `anthropic-api-key`, and writes only your username to `~/.codesathi/config.json` (mode `0600`). |
 | **Undo Safeguards** | `/undo` snapshots files before write tools, skips `.env*` files, symlinks, and files over 5 MB, and refuses to overwrite external manual edits unless `--force` (`-f`) is passed. |
@@ -456,7 +457,6 @@ This project is actively evolving. Current known gaps in the repository:
 - **No test suite, linter, or `typecheck` script**: `"test"` is a placeholder script and no linter/formatter is configured. Typechecking works directly via `pnpm exec tsc --noEmit` (`typescript@^7.1.2`).
 - **`doctor` version check**: `doctor` and `getEnvironmentChecks()` check Node `>= 18`, while `@inquirer/prompts` requires `22.22.2+` (22.x), `24.15.0+`, or `26.0.0+`.
 - **In-memory `/undo` checkpoints**: Checkpoints are kept in memory for the current session only (up to 50 checkpoints, 5 MB per file) and are cleared on `/clear`, `/resume`, or exit.
-- **Delete prompt option display in Ink**: In `chat-permission-prompt.ts`, the `Always allow` option is rendered on delete commands (though `permission.ts` ensures it is never persisted as a session rule).
 - **Untracked lock/workspace files**: `pnpm-lock.yaml` and `pnpm-workspace.yaml` are currently listed in `.gitignore`.
 - **`talk` flags**: `talk` forwards `opts.verbose` internally, but Commander does not yet declare `-v, --verbose` or `-m, --mode` on the `talk` subcommand.
 - **No global binary yet**: A `codesathi` bin entry is not yet exposed in `package.json`.
@@ -481,7 +481,7 @@ This project is actively evolving. Current known gaps in the repository:
 - [x] Fix `typescript` devDependency typo (`typescript@^7.1.2`)
 - [ ] Fix `build` script, add `typecheck` script, and expose a `codesathi` bin command
 - [ ] Add automated tests, linting, and accurate Node version check in `doctor`
-- [ ] Hide `Always allow` option in Ink prompt for delete commands
+- [x] OS sandbox enabled in `agent` mode (`failIfUnavailable: true` on macOS/Linux/WSL, warned fallback on Windows, `allowUnsandboxedCommands: false`) and hide `Always allow` for shell/delete commands
 - [ ] Support `-m` / `-v` flags on `talk`
 - [ ] Subagent orchestration and MCP server support
 

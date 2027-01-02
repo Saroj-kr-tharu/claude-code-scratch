@@ -20,7 +20,7 @@ const FILE_TOOLS = new Set([
   "NotebookEdit",
 ]);
 
-const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
+export const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 
 const BASH_UNSET_API_KEY_PREFIX = "unset ANTHROPIC_API_KEY\n";
 const POWERSHELL_UNSET_API_KEY_PREFIX =
@@ -28,7 +28,22 @@ const POWERSHELL_UNSET_API_KEY_PREFIX =
 
 const SEARCH_TOOLS = new Set(["Glob", "Grep"]);
 
-const CMD_START = "(?:^|[;&|(\\n]\\s*|(?:\\bsudo\\s+))";
+// NOTE: Regex command matching is a secondary defense-in-depth layer only.
+// The primary security boundary is the OS sandbox configured in src/agent/sandbox.ts.
+const CMD_START =
+  "(?:^|[;&|(\\n]\\s*)(?:(?:sudo|command|exec|builtin|nohup|env)\\s+(?:-[a-zA-Z]+\\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*)*(?:(?:[a-zA-Z]:)?[\\\\/][^\\s;&|\"'`()]*[\\\\/])?";
+
+const ENV_PROBE_NAMES = [".env", ".env.", ".env.x", ".env.local"] as const;
+const MAX_SHELL_EXPAND_DEPTH = 3;
+const MAX_SHELL_VARIANTS = 32;
+
+const SHELL_WRAPPER_RE =
+  /(?:^|[;&|(\n]\s*)(?:(?:sudo|command|exec|builtin|nohup|env)\s+(?:-[a-zA-Z]+\s+)*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)*(?:(?:[a-zA-Z]:)?[\\/][^\s;&|"'`()]*[\\/])?(?:(?:ba|z|da|k|a)?sh|fish|pwsh|powershell|cmd)(?:\.exe)?\s+(?:-[a-zA-Z]*c\b|-(?:command|encodedcommand)\b|\/c\b)\s*(?:"((?:\\.|[^"\\])*)"|'([^']*)'|([^;&|\n]+))/gi;
+
+const EVAL_WRAPPER_RE =
+  /(?:^|[;&|(\n]\s*)(?:(?:sudo|command|builtin)\s+)*eval\s+(?:"((?:\\.|[^"\\])*)"|'([^']*)'|([^;&|\n]+))/gi;
+
+const BACKTICK_SUB_RE = /`([^`]+)`/g;
 
 const DANGEROUS_TARGET =
   "(?:\\/\\*?|\\\\\\*?|~\\/?\\*?|\\$\\{?HOME\\}?\\/?\\*?|\\$env:USERPROFILE[\\\\/]?|\\.[\\\\/]?|\\.\\.[\\\\/]?|\\.[\\\\/]\\*|\\*|[a-zA-Z]:[\\\\/]?\\*?|\\/(?:etc|usr|bin|sbin|var|boot|sys|proc|lib|root)(?=[\\\\/\\s\"'`;|&)]|$)|[a-zA-Z]:[\\\\/](?:Windows|Program Files|Users)(?=[\\\\/\\s\"'`;|&)]|$))(?=$|[\\s\"'`;|&)])";
@@ -108,7 +123,7 @@ const DANGEROUS_COMMAND_RULES: readonly { pattern: RegExp; reason: string }[] = 
   },
   {
     pattern: new RegExp(
-      `${CMD_START}git\\s+push\\b[^;&|\\n]*\\s(?:--force(?!-with-lease)|-f)(?=\\s|$)`,
+      `${CMD_START}git\\s+push\\b[^;&|\\n]*\\s(?:--force(?!-with-lease)|-f|\\+[^\\s;&|]+)(?=\\s|$|[;&|])`,
       "i"
     ),
     reason: "Force-pushing to git can overwrite remote history",
@@ -182,31 +197,204 @@ export function isEnvFilePath(filePath: string): boolean {
   return isProtectedEnvBasename(basename);
 }
 
+function extractDollarSubstitutions(command: string): string[] {
+  const results: string[] = [];
+  for (let i = 0; i < command.length - 1; i += 1) {
+    if (command[i] === "$" && command[i + 1] === "(") {
+      let depth = 1;
+      let j = i + 2;
+      while (j < command.length && depth > 0) {
+        if (command[j] === "(") depth += 1;
+        else if (command[j] === ")") depth -= 1;
+        j += 1;
+      }
+      if (depth === 0) {
+        const inner = command.slice(i + 2, j - 1).trim();
+        if (inner) results.push(inner);
+      }
+    }
+  }
+  return results;
+}
+
+function unescapeDoubleQuoted(value: string): string {
+  return value.replace(/\\(["\\$`])/g, "$1");
+}
+
+function expandShellCommandVariants(command: string): string[] {
+  const seen = new Set<string>();
+  const queue: { text: string; depth: number }[] = [{ text: command, depth: 0 }];
+
+  while (queue.length > 0 && seen.size < MAX_SHELL_VARIANTS) {
+    const current = queue.shift()!;
+    const trimmed = current.text.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+
+    if (current.depth >= MAX_SHELL_EXPAND_DEPTH) continue;
+
+    const enqueue = (raw: string | undefined, doubleQuoted = false): void => {
+      if (!raw) return;
+      const next = (doubleQuoted ? unescapeDoubleQuoted(raw) : raw).trim();
+      if (next && !seen.has(next) && seen.size + queue.length < MAX_SHELL_VARIANTS * 2) {
+        queue.push({ text: next, depth: current.depth + 1 });
+      }
+    };
+
+    SHELL_WRAPPER_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = SHELL_WRAPPER_RE.exec(trimmed)) !== null) {
+      if (match[1] !== undefined) enqueue(match[1], true);
+      else if (match[2] !== undefined) enqueue(match[2], false);
+      else if (match[3] !== undefined) enqueue(stripQuotes(match[3]), false);
+    }
+
+    EVAL_WRAPPER_RE.lastIndex = 0;
+    while ((match = EVAL_WRAPPER_RE.exec(trimmed)) !== null) {
+      if (match[1] !== undefined) enqueue(match[1], true);
+      else if (match[2] !== undefined) enqueue(match[2], false);
+      else if (match[3] !== undefined) enqueue(stripQuotes(match[3]), false);
+    }
+
+    BACKTICK_SUB_RE.lastIndex = 0;
+    while ((match = BACKTICK_SUB_RE.exec(trimmed)) !== null) {
+      enqueue(match[1], false);
+    }
+
+    for (const sub of extractDollarSubstitutions(trimmed)) {
+      enqueue(sub, false);
+    }
+  }
+
+  return [...seen];
+}
+
+function matchGlobCharClass(
+  pattern: string,
+  startIdx: number,
+  ch: string
+): { matched: boolean; nextIdx: number } | null {
+  let i = startIdx + 1;
+  if (i >= pattern.length) return null;
+
+  let negate = false;
+  if (pattern[i] === "!" || pattern[i] === "^") {
+    negate = true;
+    i += 1;
+  }
+
+  let matched = false;
+  let hasContent = false;
+  while (i < pattern.length && pattern[i] !== "]") {
+    hasContent = true;
+    const c = pattern[i]!;
+    if (i + 2 < pattern.length && pattern[i + 1] === "-" && pattern[i + 2] !== "]") {
+      const end = pattern[i + 2]!;
+      if (ch >= c && ch <= end) matched = true;
+      i += 3;
+    } else {
+      if (ch === c) matched = true;
+      i += 1;
+    }
+  }
+
+  if (!hasContent || i >= pattern.length) return null;
+  return { matched: negate ? !matched : matched, nextIdx: i + 1 };
+}
+
+function globMatches(pattern: string, target: string): boolean {
+  const p = pattern.toLowerCase();
+  const t = target.toLowerCase();
+  if (p.length > 128) return false;
+
+  const memo = new Map<number, boolean>();
+  const dp = (pi: number, ti: number): boolean => {
+    const key = pi * (t.length + 1) + ti;
+    const cached = memo.get(key);
+    if (cached !== undefined) return cached;
+
+    let res = false;
+    if (pi === p.length) {
+      res = ti === t.length;
+    } else if (p[pi] === "*") {
+      res = dp(pi + 1, ti) || (ti < t.length && dp(pi, ti + 1));
+    } else if (ti < t.length) {
+      if (p[pi] === "?" || p[pi] === t[ti]) {
+        res = dp(pi + 1, ti + 1);
+      } else if (p[pi] === "[") {
+        const cls = matchGlobCharClass(p, pi, t[ti]!);
+        if (cls) {
+          res = cls.matched && dp(cls.nextIdx, ti + 1);
+        } else {
+          res = t[ti] === "[" && dp(pi + 1, ti + 1);
+        }
+      }
+    }
+
+    memo.set(key, res);
+    return res;
+  };
+
+  return dp(0, 0);
+}
+
+function tokenMatchesProtectedEnvGlob(token: string): boolean {
+  const cleaned = stripQuotes(token);
+  if (!cleaned) return false;
+  const parts = cleaned.split(/[/\\]/).filter(Boolean);
+  const basename = parts[parts.length - 1] ?? "";
+  if (!basename || basename.length > 128) return false;
+  if (!/[*?[\]]/.test(basename)) return false;
+
+  const lower = basename.toLowerCase();
+  if (!lower.startsWith(".") && !lower.includes(".env")) {
+    return false;
+  }
+
+  return ENV_PROBE_NAMES.some((probe) => globMatches(basename, probe));
+}
+
 export function commandTouchesEnvFile(command: string): boolean {
-  ENV_TOKEN_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = ENV_TOKEN_RE.exec(command)) !== null) {
-    const token = match[1];
-    if (token && isProtectedEnvBasename(token)) {
-      return true;
+  const variants = expandShellCommandVariants(command);
+  for (const variant of variants) {
+    ENV_TOKEN_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = ENV_TOKEN_RE.exec(variant)) !== null) {
+      const token = match[1];
+      if (token && isProtectedEnvBasename(token)) {
+        return true;
+      }
+    }
+
+    const tokens = variant.split(/[\s"'`=:,;(){}<>|&]+/);
+    for (const token of tokens) {
+      if (token && tokenMatchesProtectedEnvGlob(token)) {
+        return true;
+      }
     }
   }
   return false;
 }
 
 export function matchDangerousCommand(command: string): string | null {
-  for (const rule of DANGEROUS_COMMAND_RULES) {
-    if (rule.pattern.test(command)) {
-      return rule.reason;
+  const variants = expandShellCommandVariants(command);
+  for (const variant of variants) {
+    for (const rule of DANGEROUS_COMMAND_RULES) {
+      if (rule.pattern.test(variant)) {
+        return rule.reason;
+      }
     }
   }
   return null;
 }
 
 export function matchDeleteCommand(command: string): string | null {
-  for (const rule of DELETE_COMMAND_RULES) {
-    if (rule.pattern.test(command)) {
-      return rule.reason;
+  const variants = expandShellCommandVariants(command);
+  for (const variant of variants) {
+    for (const rule of DELETE_COMMAND_RULES) {
+      if (rule.pattern.test(variant)) {
+        return rule.reason;
+      }
     }
   }
   return null;
