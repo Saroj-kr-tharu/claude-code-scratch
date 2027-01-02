@@ -76,6 +76,7 @@ export type ChatOptions = {
   mode?: CliMode;
   verbose?: boolean;
   username?: string | null;
+  apiKey?: string;
 };
 
 type SessionCostState = {
@@ -367,6 +368,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
 
   let activeModel: string = BASE_OPTIONS.model;
   let activeEffort: EffortLevel = BASE_OPTIONS.effort;
+  let activeApiKey: string | undefined = options.apiKey;
   const undoStore = new UndoStore({ cwd });
   let session: AgentSession = createSession(
     initialMode,
@@ -374,7 +376,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     undefined,
     activeModel,
     undoStore,
-    activeEffort
+    activeEffort,
+    activeApiKey
   );
   let loggedOut = false;
   let currentSession: SavedSession = createSessionDraft({
@@ -950,7 +953,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       undefined,
       activeModel,
       undoStore,
-      activeEffort
+      activeEffort,
+      activeApiKey
     );
 
     ui.restoreSession({
@@ -982,7 +986,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       currentSession.sdkSessionId ?? undefined,
       activeModel,
       undoStore,
-      activeEffort
+      activeEffort,
+      activeApiKey
     );
     ui.setMode(nextMode);
     processing = processSession(session, nextGen);
@@ -1313,6 +1318,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       const saved = await saveCredentials(credentials.username, credentials.apiKey);
       const previousSession = session;
       const nextGen = ++sessionGeneration;
+      activeApiKey = saved.apiKey;
       loggedOut = false;
       ui.setUsername(saved.username);
       ui.setLoggedOut(false);
@@ -1324,7 +1330,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         currentSession.sdkSessionId ?? undefined,
         activeModel,
         undoStore,
-        activeEffort
+        activeEffort,
+        activeApiKey
       );
       processing = processSession(session, nextGen);
 
@@ -1354,6 +1361,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       const result = await clearCredentials();
       const previousSession = session;
       sessionGeneration += 1;
+      activeApiKey = undefined;
       loggedOut = true;
       clearQueuedPrompts();
       ui.setUsername(null);
@@ -1361,7 +1369,7 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       closeAgentSession(previousSession);
 
       const envNote = result.hadEnvKey
-        ? " Note: ANTHROPIC_API_KEY is also set in your environment or .env file and may reload on next launch."
+        ? " Note: ANTHROPIC_API_KEY is also set in your environment."
         : "";
       ui.appendEntry({
         kind: "system",
@@ -1576,7 +1584,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       loaded.sdkSessionId ?? undefined,
       loaded.model || undefined,
       undoStore,
-      activeEffort
+      activeEffort,
+      activeApiKey
     );
 
     ui.restoreSession({

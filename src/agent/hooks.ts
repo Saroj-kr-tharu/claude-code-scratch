@@ -22,6 +22,10 @@ const FILE_TOOLS = new Set([
 
 const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
 
+const BASH_UNSET_API_KEY_PREFIX = "unset ANTHROPIC_API_KEY\n";
+const POWERSHELL_UNSET_API_KEY_PREFIX =
+  "[Environment]::SetEnvironmentVariable('ANTHROPIC_API_KEY', $null, 'Process')\n";
+
 const SEARCH_TOOLS = new Set(["Glob", "Grep"]);
 
 const CMD_START = "(?:^|[;&|(\\n]\\s*|(?:\\bsudo\\s+))";
@@ -208,6 +212,21 @@ export function matchDeleteCommand(command: string): string | null {
   return null;
 }
 
+export function stripApiKeyFromShellCommand(
+  toolName: string,
+  command: string
+): string {
+  if (toolName === "Bash") {
+    if (command.startsWith(BASH_UNSET_API_KEY_PREFIX)) return command;
+    return `${BASH_UNSET_API_KEY_PREFIX}${command}`;
+  }
+  if (toolName === "PowerShell") {
+    if (command.startsWith(POWERSHELL_UNSET_API_KEY_PREFIX)) return command;
+    return `${POWERSHELL_UNSET_API_KEY_PREFIX}${command}`;
+  }
+  return command;
+}
+
 function deny(reason: string): HookJSONOutput {
   return {
     hookSpecificOutput: {
@@ -218,12 +237,16 @@ function deny(reason: string): HookJSONOutput {
   };
 }
 
-function ask(reason: string): HookJSONOutput {
+function ask(
+  reason: string,
+  updatedInput?: Record<string, unknown>
+): HookJSONOutput {
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "ask",
       permissionDecisionReason: reason,
+      ...(updatedInput ? { updatedInput } : {}),
     },
   };
 }
@@ -279,9 +302,24 @@ export const safetyPreToolUseHook: HookCallback = async (input) => {
       return deny(`Blocked dangerous command: ${dangerousReason}.`);
     }
 
+    const sanitizedCommand = stripApiKeyFromShellCommand(toolName, command);
+    const updatedInput =
+      sanitizedCommand !== command
+        ? { ...toolInput, command: sanitizedCommand }
+        : undefined;
+
     const deleteReason = matchDeleteCommand(command);
     if (deleteReason) {
-      return ask(`Confirm delete command: ${deleteReason}.`);
+      return ask(`Confirm delete command: ${deleteReason}.`, updatedInput);
+    }
+
+    if (updatedInput) {
+      return {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          updatedInput,
+        },
+      };
     }
   }
 

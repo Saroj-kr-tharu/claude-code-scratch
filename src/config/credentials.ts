@@ -28,7 +28,32 @@ export type ResolvedApiKey = {
   storageLabel: string;
 };
 
-let keyLoadedFromKeyring = false;
+let cachedCredential: { apiKey: string; source: ApiKeySource } | null = null;
+let hadParentEnvKey = false;
+
+export function stripApiKeyFromEnv(
+  source: NodeJS.ProcessEnv = process.env
+): NodeJS.ProcessEnv {
+  const sanitized: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (key.toUpperCase() === "ANTHROPIC_API_KEY") continue;
+    sanitized[key] = value;
+  }
+  return sanitized;
+}
+
+function captureEnvApiKey(): string | null {
+  const envKey = process.env.ANTHROPIC_API_KEY?.trim();
+  if (!envKey) return null;
+  hadParentEnvKey = true;
+  cachedCredential = { apiKey: envKey, source: "env" };
+  delete process.env.ANTHROPIC_API_KEY;
+  return envKey;
+}
+
+export function getActiveApiKey(): string | null {
+  return captureEnvApiKey() ?? cachedCredential?.apiKey ?? null;
+}
 
 export function getKeyringLabel(platform: NodeJS.Platform = process.platform): string {
   switch (platform) {
@@ -204,8 +229,11 @@ export async function saveCredentials(
   const normalizedKey = saveApiKey(apiKey);
   const normalizedUser = await saveUsername(username, options);
 
-  process.env.ANTHROPIC_API_KEY = normalizedKey;
-  keyLoadedFromKeyring = true;
+  if (process.env.ANTHROPIC_API_KEY?.trim()) {
+    hadParentEnvKey = true;
+  }
+  delete process.env.ANTHROPIC_API_KEY;
+  cachedCredential = { apiKey: normalizedKey, source: "keyring" };
 
   return {
     username: normalizedUser,
@@ -217,7 +245,8 @@ export async function saveCredentials(
 export async function clearCredentials(
   options: CredentialOptions = {}
 ): Promise<{ deletedKey: boolean; clearedUsername: boolean; hadEnvKey: boolean }> {
-  const hadEnvKey = Boolean(process.env.ANTHROPIC_API_KEY?.trim()) && !keyLoadedFromKeyring;
+  const hadEnvKey =
+    hadParentEnvKey || Boolean(process.env.ANTHROPIC_API_KEY?.trim());
 
   let deletedKey = false;
   try {
@@ -233,21 +262,33 @@ export async function clearCredentials(
   const clearedUsername = await clearUsername(options);
 
   delete process.env.ANTHROPIC_API_KEY;
-  keyLoadedFromKeyring = false;
+  cachedCredential = null;
 
   return { deletedKey, clearedUsername, hadEnvKey };
 }
 
 export function resolveApiKey(options: CredentialOptions = {}): ResolvedApiKey | null {
   const username = readUsernameSync(options);
-  const envKey = process.env.ANTHROPIC_API_KEY?.trim();
+  const envKey = captureEnvApiKey();
 
   if (envKey) {
     return {
       apiKey: envKey,
-      source: keyLoadedFromKeyring ? "keyring" : "env",
+      source: "env",
       username,
-      storageLabel: keyLoadedFromKeyring ? getKeyringLabel() : "environment",
+      storageLabel: "environment",
+    };
+  }
+
+  if (cachedCredential) {
+    return {
+      apiKey: cachedCredential.apiKey,
+      source: cachedCredential.source,
+      username,
+      storageLabel:
+        cachedCredential.source === "keyring"
+          ? getKeyringLabel()
+          : "environment",
     };
   }
 
@@ -262,8 +303,7 @@ export function resolveApiKey(options: CredentialOptions = {}): ResolvedApiKey |
     return null;
   }
 
-  process.env.ANTHROPIC_API_KEY = savedKey;
-  keyLoadedFromKeyring = true;
+  cachedCredential = { apiKey: savedKey, source: "keyring" };
 
   return {
     apiKey: savedKey,

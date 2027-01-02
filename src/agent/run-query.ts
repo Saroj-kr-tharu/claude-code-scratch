@@ -11,12 +11,13 @@ import { buildModeOptions, CliMode } from "./modes.js";
 
 export type RunQueryOptions = {
     mode?:CliMode,
-    verbose?: boolean
+    verbose?: boolean,
+    apiKey?: string
 }
 
 export async function runQuery(prompt: string, options: RunQueryOptions={}) {
     try {
-        const {verbose = false, mode= "agent"} = options;
+        const {verbose = false, mode= "agent", apiKey} = options;
         const mentions = await validateFileMentions(prompt, process.cwd());
         if (mentions.blocked.length > 0) {
             console.error(chalk.red(formatBlockedMentionsError(mentions.blocked)));
@@ -29,7 +30,7 @@ export async function runQuery(prompt: string, options: RunQueryOptions={}) {
         const onMessage = createMessageHandler({ verbose });
         for await (const message of query({
             prompt,
-            options: buildModeOptions(mode)
+            options: buildModeOptions(mode, undefined, process.cwd(), undefined, apiKey)
         })) {
             onMessage(message);
         }

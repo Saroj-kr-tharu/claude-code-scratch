@@ -17,11 +17,18 @@ export function createSession(
   resumeSessionId?: string,
   model?: string,
   undoStore?: UndoStore,
-  effort?: EffortLevel
+  effort?: EffortLevel,
+  apiKey?: string
 ): AgentSession {
   const inputQueue = new InputQueue();
   const extraHooks = undoStore ? createUndoHooks(undoStore) : undefined;
-  const options = buildModeOptions(mode, onPrompt, process.cwd(), extraHooks);
+  const options = buildModeOptions(
+    mode,
+    onPrompt,
+    process.cwd(),
+    extraHooks,
+    apiKey
+  );
   if (resumeSessionId) {
     options.resume = resumeSessionId;
   }

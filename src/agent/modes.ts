@@ -6,6 +6,7 @@ import type {
   PermissionMode,
 } from "@anthropic-ai/claude-agent-sdk";
 import { PermissionPromptHandler } from "../ui/ink/permission.js";
+import { getActiveApiKey, stripApiKeyFromEnv } from "../config/credentials.js";
 import { createPermissionHandler } from "./permission.js";
 import { createSafetyHooks } from "./hooks.js";
 import { buildProjectMemoryAppend } from "./project-memory.js";
@@ -48,11 +49,31 @@ export function cliModeToPermissionMode(mode: CliMode): PermissionMode {
   }
 }
 
+export function buildSdkEnv(
+  apiKey?: string,
+  options?: { scrubSubprocessEnv?: boolean }
+): Options["env"] {
+  const env = stripApiKeyFromEnv(process.env);
+  const resolvedKey = apiKey?.trim() || getActiveApiKey();
+  if (resolvedKey) {
+    env.ANTHROPIC_API_KEY = resolvedKey;
+  }
+  // Only enable Claude Code's built-in subprocess env scrubbing in agent mode,
+  // where shell tools are available and permissionMode is already "default".
+  // (Setting it forces permissionMode to "default", which would override
+  // "dontAsk"/"plan" in ask and plan modes where shell tools are disallowed.)
+  if (options?.scrubSubprocessEnv) {
+    env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
+  }
+  return env;
+}
+
 export function buildModeOptions(
   mode: CliMode,
   onPrompt?: PermissionPromptHandler,
   cwd: string = process.cwd(),
-  extraHooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>
+  extraHooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>,
+  apiKey?: string
 ): Options {
   const memoryAppend = buildProjectMemoryAppend(cwd);
   const systemPromptOption: Partial<Pick<Options, "systemPrompt">> =
@@ -68,12 +89,14 @@ export function buildModeOptions(
   const hooks = extraHooks
     ? mergeHooks(BASE_OPTIONS.hooks, extraHooks)
     : BASE_OPTIONS.hooks;
+  const env = buildSdkEnv(apiKey, { scrubSubprocessEnv: mode === "agent" });
 
   switch (mode) {
     case "agent":
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        env,
         hooks,
         permissionMode: "default" satisfies PermissionMode,
         canUseTool: createPermissionHandler(onPrompt),
@@ -82,6 +105,7 @@ export function buildModeOptions(
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        env,
         hooks,
         permissionMode: "dontAsk" satisfies PermissionMode,
         allowedTools: [...READ_TOOLS],
@@ -91,6 +115,7 @@ export function buildModeOptions(
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        env,
         hooks,
         permissionMode: "plan" satisfies PermissionMode,
         allowedTools: [...READ_TOOLS],

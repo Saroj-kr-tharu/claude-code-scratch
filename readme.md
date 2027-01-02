@@ -41,7 +41,7 @@
 ## Features
 
 - **Streaming Terminal UI** — Full-screen Ink (React 19) interface with real-time token streaming, live tool input/result tracking, subagent activity labeling, and scrollable history.
-- **Secure Login & OS Keyring Storage** — Save your username in `~/.codesathi/config.json` and your `ANTHROPIC_API_KEY` securely in the OS keyring (`@napi-rs/keyring`) via `login` / `logout` or `/login` / `/logout` (with `.env` and environment variable fallback).
+- **Secure Login & OS Keyring Storage** — Save your username in `~/.codesathi/config.json` and your `ANTHROPIC_API_KEY` securely in the OS keyring (`@napi-rs/keyring`) via `login` / `logout` or `/login` / `/logout` (with environment variable fallback).
 - **Three Operating Modes** — `agent`, `ask`, and `plan` modes with an interactive `/mode` picker and `Shift+Tab` cycling that recreate the session so both `permissionMode` and tool restrictions stay in sync.
 - **Interactive Approval & Diff Previews** — Prompts before file edits, writes, and shell commands in `agent` mode, displaying colorized diffs with line numbers and added/removed counts before you approve.
 - **File Edit Undo (`/undo`)** — Automatic pre-edit checkpoints capture files before `Edit`, `MultiEdit`, `Write`, and `NotebookEdit` calls so you can inspect and restore previous states, with conflict detection for external edits.
@@ -100,7 +100,7 @@ cd claude-code-scratch
 pnpm install
 ```
 
-### 2. Log in (or configure `.env`)
+### 2. Log in (or set an environment variable)
 
 **Option A — Recommended (OS keyring):**
 
@@ -110,15 +110,15 @@ pnpm dev login
 
 Enter your username and Anthropic API key when prompted. Your API key is stored securely in your OS keyring (macOS Keychain, Windows Credential Manager, or Linux Secret Service) and your username is saved to `~/.codesathi/config.json` — no `.env` file required. Running `wakeup`, `chat`, or `talk` in a terminal with no configured key will also launch this login prompt automatically.
 
-**Option B — `.env` file / environment variable:**
+**Option B — Environment variable:**
 
-Create a `.env` file in the project root (no `.env.example` template is currently included in the repo):
+Export `ANTHROPIC_API_KEY` in your shell before running CodeSathi (`.env` files are not loaded automatically):
 
-```env
-ANTHROPIC_API_KEY=your-anthropic-api-key
+```sh
+export ANTHROPIC_API_KEY=your-anthropic-api-key
 ```
 
-> Never commit `.env` to version control; it is already listed in `.gitignore`.
+> Avoid putting API keys in project `.env` files — CodeSathi does not auto-load them so a cloned repository cannot override settings like `ANTHROPIC_BASE_URL`.
 
 ### 3. Verify setup
 
@@ -134,7 +134,7 @@ Expected output (when logged in via keyring):
 ✔ Logged in as <username>
 ```
 
-*(If loaded from `.env` or your shell environment, the second line reads `(environment)` and the third line is shown only if a username is saved.)*
+*(If loaded from your shell environment, the second line reads `(environment)` and the third line is shown only if a username is saved.)*
 
 ### 4. Launch CodeSathi
 
@@ -330,7 +330,7 @@ Run `/init` (or `/init <extra notes>`) from a session started in `agent` mode to
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | Optional if logged in | Anthropic API key loaded from `.env` (via `dotenv/config`) or process environment; takes precedence over the OS keyring when set |
+| `ANTHROPIC_API_KEY` | Optional if logged in | Anthropic API key read from the process environment (`.env` files are not loaded automatically); takes precedence over the OS keyring when set |
 
 ### Local Storage (`~/.codesathi/` & OS Keyring)
 
@@ -412,7 +412,7 @@ src/
 ├── config/
 │   ├── constants.ts              # CLI_MODES, EFFORT_LEVELS, descriptions, symbols, SLASH_COMMANDS
 │   ├── credentials.ts            # OS keyring storage (@napi-rs/keyring) & username config.json
-│   └── env.ts                    # dotenv loader, requireApiKey(), environment checks
+│   └── env.ts                    # requireApiKey(), environment checks
 └── ui/
     ├── banner.ts                 # ASCII art banner rendering (figlet + boxen + chalk)
     ├── diff.ts                   # Unified diff builder & ANSI formatter
@@ -489,7 +489,7 @@ This project is actively evolving. Current known gaps in the repository:
 
 ## Troubleshooting
 
-- **`Missing ANTHROPIC_API_KEY`**: Run `pnpm dev login` to save your API key securely in your OS keyring, or add `ANTHROPIC_API_KEY=your-key` to a `.env` file in the project root, then re-run `pnpm dev doctor`.
+- **`Missing ANTHROPIC_API_KEY`**: Run `pnpm dev login` to save your API key securely in your OS keyring, or set `ANTHROPIC_API_KEY` in your shell environment (`.env` files are not loaded automatically), then re-run `pnpm dev doctor`.
 - **`You are logged out` inside chat**: Run `/login` to sign back in with your username and API key, or `/exit` to quit.
 - **`Could not undo` conflict message**: A file changed outside CodeSathi after the checkpoint was recorded. Review the diff before running `/undo --force` to overwrite those external changes.
 - **Node.js / dependency install errors**: Upgrade to Node.js `22.22.2+`, `24.15.0+`, or `26.0.0+` and verify `pnpm --version` matches the declared toolchain (`pnpm@12.31.0`).

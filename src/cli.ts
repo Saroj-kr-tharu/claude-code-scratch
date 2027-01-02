@@ -53,7 +53,7 @@ export function createCli() {
             if (result.hadEnvKey) {
                 console.log(
                     chalk.yellow(
-                        "Note: ANTHROPIC_API_KEY is also set in your environment or .env file."
+                        "Note: ANTHROPIC_API_KEY is also set in your environment."
                     )
                 );
             }
@@ -63,8 +63,8 @@ export function createCli() {
         .description("Send one shot prompt to the agent")
         .argument("<prompt>", "The prompt to send to the agent ")
         .action(async (prompt: string, opts: { verbose?: boolean }) => {
-            await ensureApiKeyInteractive();
-            await runQuery(prompt, { verbose: opts.verbose });
+            const resolved = await ensureApiKeyInteractive();
+            await runQuery(prompt, { verbose: opts.verbose, apiKey: resolved.apiKey });
         })
 
     program
@@ -85,6 +85,7 @@ export function createCli() {
                     mode: parseMode(opts.mode), 
                     verbose: opts.verbose,
                     username: resolved.username,
+                    apiKey: resolved.apiKey,
                 })
             }
         )

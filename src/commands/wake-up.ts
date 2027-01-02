@@ -37,5 +37,5 @@ export async function wakeUp(): Promise<void> {
     mode === "agent" ? chalk.green.bold : mode === "ask" ? chalk.blue.bold : chalk.yellow.bold;
   console.log(`\n${chalk.green("✔")} ${chalk.bold("Selected mode:")} ${modeColor(mode)}\n`);
 
-  await startChat({ mode, username: resolved.username });
+  await startChat({ mode, username: resolved.username, apiKey: resolved.apiKey });
 }

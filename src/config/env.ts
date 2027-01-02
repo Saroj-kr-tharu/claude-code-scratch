@@ -1,9 +1,9 @@
 import chalk from "chalk";
-import "dotenv/config";
 import { execa } from "execa";
 import {
   getKeyringLabel,
   resolveApiKey,
+  stripApiKeyFromEnv,
   type CredentialOptions,
   type ResolvedApiKey,
 } from "./credentials.js";
@@ -19,7 +19,10 @@ export function requireApiKey(options?: CredentialOptions): string {
 }
 
 export async function ensureNodeVersion(): Promise<string> {
-  const { stdout } = await execa("node", ["-v"]);
+  const { stdout } = await execa("node", ["-v"], {
+    env: stripApiKeyFromEnv(),
+    extendEnv: false,
+  });
   const version = stdout.trim();
   const major = parseInt(version.replace(/^v/, "").split(".")[0] ?? "0", 10);
 

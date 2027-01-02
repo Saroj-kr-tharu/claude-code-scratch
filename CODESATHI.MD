@@ -46,7 +46,7 @@ src/
 │   ├── session-store.ts  # Atomic JSON persistence in ~/.codesathi/sessions/
 │   └── message-handler.ts, input-queue.ts
 ├── config/
-│   ├── env.ts          # dotenv loader (`dotenv/config`), requireApiKey(), ensureNodeVersion(), environment checks
+│   ├── env.ts          # requireApiKey(), ensureNodeVersion(), environment checks
 │   ├── credentials.ts  # Saved API key (service `codesathi`, via @napi-rs/keyring)
 │   └── constants.ts    # CLI_MODES, EFFORT_LEVELS, SLASH_COMMANDS
 └── ui/
