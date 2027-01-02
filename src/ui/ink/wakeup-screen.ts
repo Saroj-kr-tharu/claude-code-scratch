@@ -174,5 +174,9 @@ export async function runWakeUpInk(
   );
 
   await instance.waitUntilExit();
+  // Ink calls stdin.unref() on exit; re-ref when handing off to subsequent prompts.
+  if (result !== null && process.stdin.isTTY && typeof process.stdin.ref === "function") {
+    process.stdin.ref();
+  }
   return result;
 }

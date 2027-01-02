@@ -1,5 +1,6 @@
 import type { EffortLevel, ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import { createSession, type AgentSession } from "../agent/create-session.js";
+import { ensureFolderTrustInteractive } from "../agent/folder-trust.js";
 import {
   formatCompactBoundaryMessage,
   formatPartialToolInput,
@@ -78,6 +79,7 @@ export type ChatOptions = {
   verbose?: boolean;
   username?: string | null;
   apiKey?: string;
+  trustedFolder?: boolean;
 };
 
 type SessionCostState = {
@@ -352,6 +354,15 @@ async function handleSlashCommand(
 export async function startChat(options: ChatOptions = {}): Promise<void> {
   const { mode: initialMode = "agent", verbose = false } = options;
   const cwd = process.cwd();
+  let trustedFolder = options.trustedFolder;
+  if (trustedFolder === undefined) {
+    const trustResult = await ensureFolderTrustInteractive(cwd);
+    if (trustResult.cancelled) {
+      console.log("Cancelled.");
+      return;
+    }
+    trustedFolder = trustResult.trusted;
+  }
   const initialUsername =
     options.username !== undefined ? options.username : readUsernameSync();
 
@@ -378,8 +389,15 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
     activeModel,
     undoStore,
     activeEffort,
-    activeApiKey
+    activeApiKey,
+    trustedFolder
   );
+  if (!trustedFolder) {
+    ui.appendEntry({
+      kind: "system",
+      text: "Folder is not trusted — .codesathi project settings are disabled.",
+    });
+  }
   let shownSandboxFallbackWarning = false;
   const maybeWarnSandboxFallback = (mode: CliMode) => {
     if (mode !== "agent" || shownSandboxFallbackWarning) return;
@@ -964,7 +982,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       activeModel,
       undoStore,
       activeEffort,
-      activeApiKey
+      activeApiKey,
+      trustedFolder
     );
 
     ui.restoreSession({
@@ -997,7 +1016,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       activeModel,
       undoStore,
       activeEffort,
-      activeApiKey
+      activeApiKey,
+      trustedFolder
     );
     ui.setMode(nextMode);
     maybeWarnSandboxFallback(nextMode);
@@ -1342,7 +1362,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
         activeModel,
         undoStore,
         activeEffort,
-        activeApiKey
+        activeApiKey,
+        trustedFolder
       );
       processing = processSession(session, nextGen);
 
@@ -1596,7 +1617,8 @@ export async function startChat(options: ChatOptions = {}): Promise<void> {
       loaded.model || undefined,
       undoStore,
       activeEffort,
-      activeApiKey
+      activeApiKey,
+      trustedFolder
     );
 
     ui.restoreSession({

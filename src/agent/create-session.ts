@@ -18,7 +18,8 @@ export function createSession(
   model?: string,
   undoStore?: UndoStore,
   effort?: EffortLevel,
-  apiKey?: string
+  apiKey?: string,
+  trustedFolder: boolean = false
 ): AgentSession {
   const inputQueue = new InputQueue();
   const extraHooks = undoStore ? createUndoHooks(undoStore) : undefined;
@@ -27,7 +28,8 @@ export function createSession(
     onPrompt,
     process.cwd(),
     extraHooks,
-    apiKey
+    apiKey,
+    trustedFolder
   );
   if (resumeSessionId) {
     options.resume = resumeSessionId;

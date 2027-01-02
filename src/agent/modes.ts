@@ -8,6 +8,7 @@ import type {
 import { PermissionPromptHandler } from "../ui/ink/permission.js";
 import { getActiveApiKey, stripApiKeyFromEnv } from "../config/credentials.js";
 import { createPermissionHandler } from "./permission.js";
+import { loadProjectSettings, mergeProjectSettings } from "./folder-trust.js";
 import { createSafetyHooks } from "./hooks.js";
 import { buildProjectMemoryAppend } from "./project-memory.js";
 import { buildSandboxSettings } from "./sandbox.js";
@@ -34,7 +35,7 @@ export const BASE_OPTIONS = {
   maxTurns: 25,
   maxBudgetUsd: 2.0,
   effort: "medium" as const,
-  settingSources: ["project"] as Options["settingSources"],
+  settingSources: [] as Options["settingSources"],
   settings: {
     permissions: {
       disableBypassPermissionsMode: "disable" as const,
@@ -80,7 +81,8 @@ export function buildModeOptions(
   onPrompt?: PermissionPromptHandler,
   cwd: string = process.cwd(),
   extraHooks?: Partial<Record<HookEvent, HookCallbackMatcher[]>>,
-  apiKey?: string
+  apiKey?: string,
+  trustedFolder: boolean = false
 ): Options {
   const memoryAppend = buildProjectMemoryAppend(cwd);
   const systemPromptOption: Partial<Pick<Options, "systemPrompt">> =
@@ -97,12 +99,20 @@ export function buildModeOptions(
     ? mergeHooks(BASE_OPTIONS.hooks, extraHooks)
     : BASE_OPTIONS.hooks;
   const env = buildSdkEnv(apiKey, { scrubSubprocessEnv: mode === "agent" });
+  // Always keep SDK settingSources disabled so .claude/settings*.json are never loaded.
+  // When the user trusts this folder, load CodeSathi's own .codesathi/settings*.json instead.
+  const settingSources: Options["settingSources"] = [];
+  const settings = trustedFolder
+    ? mergeProjectSettings(BASE_OPTIONS.settings, loadProjectSettings(cwd))
+    : BASE_OPTIONS.settings;
 
   switch (mode) {
     case "agent":
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        settingSources,
+        settings,
         env,
         hooks,
         sandbox: buildSandboxSettings(cwd),
@@ -113,6 +123,8 @@ export function buildModeOptions(
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        settingSources,
+        settings,
         env,
         hooks,
         permissionMode: "dontAsk" satisfies PermissionMode,
@@ -123,6 +135,8 @@ export function buildModeOptions(
       return {
         ...BASE_OPTIONS,
         ...systemPromptOption,
+        settingSources,
+        settings,
         env,
         hooks,
         permissionMode: "plan" satisfies PermissionMode,
